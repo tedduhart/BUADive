@@ -1,7 +1,7 @@
 //! Dictation: what the user says is typed where the cursor is, without going through the model.
 //!
 //! It starts with "Modo dictado" and ends with "Fin del dictado", Stop, Esc or muting the microphone.
-use crate::spanish;
+use crate::{shortcuts, spanish};
 use parking_lot::Mutex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,26 +91,28 @@ fn plain(said: &str) -> String {
     folded.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// Whether the whole sentence is one of these commands, allowing for one misheard sound:
+/// "Moto dictado", "Borrar eso".
+fn is_one(said: &str, commands: &[&str]) -> bool {
+    // One word alone is too easily another word: "Dictador".
+    let tolerant = |c: &str| c.contains(' ') || c == "envialo";
+    commands.iter().any(|c| *c == said || (tolerant(c) && c.split(' ').count() == said.split(' ').count() && shortcuts::sounds_like(said, c)))
+}
+
 fn starts(said: &str) -> bool {
     let text = plain(said);
     let text = ["por favor ", "oye ", "ok ", "ahora "].iter().find_map(|p| text.strip_prefix(p)).unwrap_or(&text);
     let text = text.strip_suffix(" por favor").unwrap_or(text);
-    matches!(text, "modo dictado" | "modo de dictado" | "dictado" | "activa el dictado" | "activa el modo dictado" | "activa el modo de dictado"
-        | "activar dictado" | "activar modo dictado" | "inicia el dictado" | "iniciar dictado" | "empieza el dictado" | "empieza a dictar" | "empezar dictado"
-        | "comienza el dictado" | "comenzar dictado" | "abre el dictado" | "quiero dictar" | "voy a dictar" | "te voy a dictar" | "toma dictado"
-        | "escribe lo que digo" | "escribe lo que te digo" | "escribe lo que diga" | "dictation mode" | "start dictation" | "start dictating")
+    is_one(text, &["modo dictado", "modo de dictado", "dictado", "activa el dictado", "activa el modo dictado", "activa el modo de dictado", "activar dictado", "activar modo dictado", "inicia el dictado", "iniciar dictado", "empieza el dictado", "empieza a dictar", "empezar dictado", "comienza el dictado", "comenzar dictado", "abre el dictado", "quiero dictar", "voy a dictar", "te voy a dictar", "toma dictado", "escribe lo que digo", "escribe lo que te digo", "escribe lo que diga", "dictation mode", "start dictation", "start dictating"])
 }
 
 fn ends(said: &str) -> bool {
-    matches!(plain(said).as_str(), "fin del dictado" | "fin de dictado" | "fin dictado" | "termina el dictado" | "terminar dictado" | "termina dictado"
-        | "deten el dictado" | "detener dictado" | "para el dictado" | "cierra el dictado" | "desactiva el dictado" | "apaga el dictado"
-        | "sal del dictado" | "salir del dictado" | "deja de escribir" | "deja de dictar" | "listo el dictado" | "stop dictation" | "end dictation" | "stop dictating")
+    is_one(&plain(said), &["fin del dictado", "fin de dictado", "fin dictado", "termina el dictado", "terminar dictado", "termina dictado", "deten el dictado", "detener dictado", "para el dictado", "cierra el dictado", "desactiva el dictado", "apaga el dictado", "sal del dictado", "salir del dictado", "deja de escribir", "deja de dictar", "listo el dictado", "stop dictation", "end dictation", "stop dictating"])
         || spanish::is_stop(said)
 }
 
 fn sends(said: &str) -> bool {
-    matches!(plain(said).as_str(), "envialo" | "enviala" | "envia" | "enviar" | "envia el mensaje" | "enviar mensaje" | "envia el correo"
-        | "manda el mensaje" | "mandalo" | "mandala" | "send it")
+    is_one(&plain(said), &["envialo", "enviala", "envia", "enviar", "envia el mensaje", "enviar mensaje", "envia el correo", "manda el mensaje", "mandalo", "mandala", "send it"])
 }
 
 /// The end of the text typed so far, enough to continue it well.
@@ -133,7 +135,7 @@ impl Draft {
         let said = said.trim();
         match plain(said).as_str() {
             "" => return Vec::new(),
-            "borra eso" | "borralo" | "borra lo ultimo" | "borra la ultima frase" | "elimina eso" | "borra lo que dije" | "delete that" => {
+            text if is_one(text, &["borra eso", "borra de eso", "borralo", "borra lo ultimo", "borra la ultima frase", "elimina eso", "borra lo que dije", "delete that"]) => {
                 let count = self.typed.pop().unwrap_or(0);
                 // What came before is unknown now, except that it ended a sentence or nothing.
                 self.last = if self.typed.is_empty() { None } else { Some('.') };
@@ -329,6 +331,19 @@ mod tests {
         assert_eq!(screen(&["Hola, Ana.", "Esto no va.", "Borra eso", "Esto sí."]), "Hola, Ana. Esto sí.");
         assert_eq!(screen(&["Hola.", "Borra eso", "Borra eso", "Buenos días."]), "Buenos días.");
         assert_eq!(screen(&["Uno.", "Dos, nueva línea, tres.", "Borra eso."]), "Uno.");
+    }
+
+    #[test]
+    fn commands_survive_one_misheard_sound() {
+        // As the speech model wrote them for four voices.
+        assert!(starts("Moto dictado.") && starts("Activa el dictado.") && ends("Fin del dictado.") && sends("Envígalo."));
+        for said in ["¡bora eso!", "Borrar eso.", "Borra de eso.", "Borra eso."] {
+            assert_eq!(screen(&["Uno.", said]), "", "{said}");
+        }
+        for text in ["El fin del mercado.", "Borra el archivo.", "Modo avión.", "Dictador.", "Envía el lunes."] {
+            assert!(!starts(text) && !ends(text) && !sends(text), "{text}");
+            assert_eq!(screen(&[text]), text);
+        }
     }
 
     #[test]

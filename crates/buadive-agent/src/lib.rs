@@ -1,3 +1,4 @@
+mod app_guide;
 mod shapes;
 mod bot;
 #[cfg(target_os = "linux")]

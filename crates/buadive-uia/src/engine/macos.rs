@@ -194,6 +194,63 @@ pub(super) struct Backend {
     menus: Option<(i32, Instant, Vec<MenuPath>)>,
 }
 
+fn web_area(el: &AXUIElement, depth: usize, visited: &mut usize) -> Option<Element> {
+    if depth > 24 || *visited > 600 {
+        return None;
+    }
+    ax::elements_capped(el, "AXChildren", 60).into_iter().find_map(|child| {
+        *visited += 1;
+        // A tab in the background keeps its page without a size.
+        if ax::text(&child, "AXRole").as_deref() == Some("AXWebArea") { return Some(child); }
+        web_area(&child, depth + 1, visited)
+    })
+}
+
+struct PageReader {
+    out: String,
+    visited: usize,
+    deadline: Instant,
+    complete: bool,
+}
+
+impl PageReader {
+    fn line(&mut self, text: &str) {
+        // A link or cell often repeats the text inside it.
+        if !text.is_empty() && self.out.lines().next_back() != Some(text) {
+            self.out.push_str(text);
+            self.out.push('\n');
+        }
+    }
+
+    fn read(&mut self, el: &AXUIElement, depth: usize) {
+        self.visited += 1;
+        if depth > 80 || self.visited > 30_000 || self.out.len() > 400_000 || Instant::now() >= self.deadline {
+            self.complete = false;
+            return;
+        }
+        let role = ax::text(el, "AXRole").unwrap_or_default();
+        match role.as_str() {
+            "AXStaticText" => return self.line(&ax::text(el, "AXValue").or_else(|| ax::text(el, "AXTitle")).unwrap_or_default()),
+            "AXTextArea" | "AXTextField" | "AXComboBox" => {
+                if ax::text(el, "AXSubrole").as_deref() != Some("AXSecureTextField") {
+                    self.line(&ax::text(el, "AXValue").unwrap_or_default());
+                }
+                return;
+            }
+            "AXScrollBar" | "AXMenuBar" | "AXMenu" | "AXImage" | "AXSplitter" => return,
+            _ => {}
+        }
+        let before = self.out.len();
+        for child in ax::elements_capped(el, "AXChildren", 5000) {
+            self.read(&child, depth + 1);
+        }
+        if self.out.len() == before && matches!(role.as_str(), "AXButton" | "AXLink" | "AXCell" | "AXHeading" | "AXCheckBox" | "AXRadioButton" | "AXPopUpButton") {
+            let label = ax::text(el, "AXTitle").or_else(|| ax::text(el, "AXDescription")).or_else(|| ax::text(el, "AXValue"));
+            self.line(&label.unwrap_or_default());
+        }
+    }
+}
+
 /// Commands rarely change while an app runs, and choosing one looks it up again.
 const MENUS_LAST: Duration = Duration::from_secs(300);
 const MENUS_BUDGET: Duration = Duration::from_millis(700);
@@ -613,6 +670,19 @@ impl Backend {
             attributes: unsafe { CFRetained::cast_unchecked(names) },
             menus: None,
         })
+    }
+
+    pub fn page_text(&mut self) -> Result<(WindowInfo, String, bool)> {
+        if !ax::trusted() {
+            bail!(ax::ACCESS_HELP);
+        }
+        let Some((win, Some(window))) = foreground() else { bail!("No window to read") };
+        self.wake(&ax::app(win.pid), win.pid, &win.owner);
+        let mut reader = PageReader { out: String::new(), visited: 0, deadline: Instant::now() + Duration::from_millis(4000), complete: true };
+        // A browser's own buttons and tabs are not part of the page.
+        let page = is_browser_process(&win.owner).then(|| web_area(&window, 0, &mut 0)).flatten();
+        reader.read(page.as_deref().unwrap_or(&window), 0);
+        Ok((win.info(true), reader.out.trim().to_owned(), reader.complete))
     }
 
     pub fn menu_commands(&mut self) -> Result<Vec<MenuPath>> {

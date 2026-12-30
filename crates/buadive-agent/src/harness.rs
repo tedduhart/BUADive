@@ -566,6 +566,7 @@ impl AgentHarness {
         let mut model_executed_actions = 0usize;
         let mut non_nav_actions_executed = 0usize;
         let mut annotation_succeeded = false;
+        let mut app_guide = String::new();
         let mut unexecuted_done_rejects = 0usize;
         let mut premature_done_rejects = 0usize;
         let mut missing_visual_checks = 0usize;
@@ -2544,6 +2545,13 @@ impl AgentHarness {
             #[cfg(target_os = "linux")]
             if crate::linux_gameplay::blocks_requested(&input) && last_snap.as_ref().is_some_and(keyboard_game) {
                 turn_prompt.push_str("Emit steps first. Send each directional hotkey as a complete object immediately, with one key per step. No introductory text.\n");
+            }
+            if cfg!(target_os = "macos") && let Some(window) = last_snap.as_ref().filter(|s| !s.is_excluded_window).map(|s| &s.window) {
+                let notes = crate::app_guide::for_app(&window.process_name, &window.title);
+                if !notes.is_empty() && notes != app_guide {
+                    turn_prompt.push_str(&notes);
+                    app_guide = notes;
+                }
             }
             if spoken && input.is_final && round == 1 && cfg.voice.cohere_spanish {
                 turn_prompt.push_str(&spanish_speech_hint(&cfg.voice.shortcuts, &self.installed_names()));
@@ -7857,6 +7865,7 @@ fn is_mutating_desktop_tool(tool: &str) -> bool {
             | "list_files"
             | "list_apps"
             | "read_file"
+            | "read_page"
             | "memory_read"
             | "memory_search"
             | "clipboard_read"
@@ -7973,7 +7982,7 @@ fn should_strip_premature_batch_done(
     }
     let preceding = &batch_steps[..batch_steps.len() - 1];
     let has_observation = preceding.iter().any(|s| {
-        matches!(s.tool.as_str(), "screenshot" | "inspect")
+        matches!(s.tool.as_str(), "screenshot" | "inspect" | "read_page")
             || s.tool == "menu_command" && buadive_providers::menu_label(&s.args).is_none()
     });
     if has_observation {

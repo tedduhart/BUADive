@@ -220,6 +220,12 @@ EDITION=personal ./scripts/package-mac.sh
 
 It is a separate app from BUA Dive and does not update itself. It keeps the same settings and speech models. **Mis accesos** in its settings lists the apps, sites and folders that open at once when you say “Abre …”, one per line as `Nombre, otro nombre | destino`. The list stays in the local configuration file. Installed apps work without adding them. Names are matched by sound, so “Ahora Finder” still opens Finder, and a name that is heard wrong opens at once after Claude has worked it out twice. **Olvidar** removes a learned name. Without `EDITION` the script builds BUA Dive.
 
+It adds these to BUA Dive on a Mac:
+
+- **Dictation.** “Modo dictado” types what you say where the cursor is, without the model, until “Fin del dictado”. It understands “nueva línea”, “punto y aparte”, quotes, parentheses and “borra eso”. A new line never sends a message.
+- **Menus.** Saying the full title of a command in the front app's menu bar, such as “Marcar todos como leídos”, chooses it at once. The model can search the menus of any app too.
+- **Whole pages.** The model can read all the text of a page or document, also what is not on the screen, and gets short notes on how to work in Chrome, Word, Excel, CapCut, Claude and ChatGPT while they are in front.
+
 BUA Dive is made by [Ali Sharjeel](https://github.com/AliSharjeell/BUADive) and shared under the MIT license.
 
 ## Workspace Crates

@@ -276,7 +276,11 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
             )));
     #[cfg(all(windows, target_arch = "x86_64"))]
     let controls = controls.child(spoken_replies(s, k, stack));
-    col().w_full().gap(16.).child(input)
+    // The commands are in Spanish, and only the Mac can type them.
+    let dictation = PERSONAL.then(|| section_card("Dictation", col().w_full().gap(10.)
+        .child(field_label("Click where you want to write and say “Modo dictado”. What you say is typed right there, without the model, until you say “Fin del dictado”."))
+        .child(field_label("While dictating: “nueva línea”, “nuevo párrafo”, “punto y aparte”, “abre comillas”, “cierra comillas” and “borra eso”."))));
+    col().w_full().gap(16.).child(input).children(dictation)
         .child(section_card("Voice and pointer", controls)).child(voice_card)
 }
 

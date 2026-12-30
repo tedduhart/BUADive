@@ -128,6 +128,9 @@ enum UiaCommand {
         paths: Vec<MenuPath>,
         reply: oneshot::Sender<Result<Vec<String>>>,
     },
+    PageText {
+        reply: oneshot::Sender<Result<(WindowInfo, String, bool)>>,
+    },
     PressMenu {
         path: MenuPath,
         reply: oneshot::Sender<Result<String>>,
@@ -163,6 +166,12 @@ impl UiaEngine {
                         UiaCommand::ReadTextRows { element_id, reply } => {
                             let _ = reply.send(backend.read_text_rows(&element_id));
                         }
+                        #[cfg(target_os = "macos")]
+                        UiaCommand::PageText { reply } => {
+                            let _ = reply.send(backend.page_text());
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        UiaCommand::PageText { reply } => { let _ = reply.send(Err(anyhow!("read_page is only available on a Mac. Use inspect or a screenshot."))); }
                         #[cfg(target_os = "macos")]
                         UiaCommand::MenuCommands { reply } => {
                             let _ = reply.send(backend.menu_commands());
@@ -282,6 +291,13 @@ impl UiaEngine {
         let (reply, rx) = oneshot::channel();
         self.tx.send(UiaCommand::MenuCommands { reply }).map_err(|_| anyhow!("UIA worker disconnected"))?;
         Self::await_reply(rx, "menu_commands", wait).await
+    }
+
+    /// All the text of the front window, also what is scrolled out of sight, and whether that is all of it.
+    pub async fn page_text(&self) -> Result<(WindowInfo, String, bool)> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(UiaCommand::PageText { reply }).map_err(|_| anyhow!("UIA worker disconnected"))?;
+        Self::await_reply(rx, "page_text", Duration::from_millis(6000)).await
     }
 
     /// The shortcut of each command and whether it is unavailable, as a note to show after its name.

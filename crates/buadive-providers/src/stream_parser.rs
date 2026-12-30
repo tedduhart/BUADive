@@ -565,6 +565,7 @@ pub fn is_allowed_tool(tool: &str) -> bool {
             | "open_path"
             | "list_files"
             | "read_file"
+            | "read_page"
             | "list_windows"
             | "window_control"
             | "focus_window"
@@ -681,7 +682,7 @@ pub fn is_reversible_early_stream_tool(tool: &str, args: &Value) -> bool {
         return false;
     }
     match tool {
-        "list_apps" | "list_files" | "read_file" | "list_windows" | "memory_search"
+        "list_apps" | "list_files" | "read_file" | "read_page" | "list_windows" | "memory_search"
         | "memory_read" => true,
         "open_url" | "open_app" | "switch_tab" | "open_path" | "focus_window" => true,
         "window_control" => {

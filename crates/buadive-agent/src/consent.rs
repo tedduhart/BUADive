@@ -57,7 +57,7 @@ pub(crate) fn approval_label(
             }
         }
         // Safe explicit allowlist (#62): read-only observation, navigation, canvas, and non-exfiltrating tools.
-        "wait" | "watch_dom" | "inspect" | "list_windows" | "list_apps" | "list_files"
+        "wait" | "watch_dom" | "inspect" | "read_page" | "list_windows" | "list_apps" | "list_files"
         | "scroll" | "drag" | "relative_move" | "draw_strokes" | "annotate_screen" | "highlight"
         | "clear_annotations" | "show_numbers" | "hide_numbers" | "memory_search"
         | "memory_read" | "memory_save" | "app_control" | "done" | "switch_tab"
