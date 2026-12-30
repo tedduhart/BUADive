@@ -79,7 +79,6 @@ impl LiveStatus {
     }
 
     fn publish_reply(&mut self, text: &str) {
-        #[cfg(target_os = "linux")]
         if silent_voice_reply(text, false) {
             self.output_text.clear();
             self.draft_text.clear();
@@ -645,10 +644,7 @@ impl AgentHarness {
         const MAX_VISUAL_VERIFY_PASSES: usize = 2;
         let mut final_success = false;
         let mut final_quiet = false;
-        #[cfg(target_os = "linux")]
         let mut silent = false;
-        #[cfg(not(target_os = "linux"))]
-        let silent = false;
         let mut final_summary = String::new();
         let mut steps_taken = 0usize;
         let mut task_actions_taken = 0usize;
@@ -983,11 +979,8 @@ impl AgentHarness {
                 precompact_launched = false;
                 final_success = false;
                 final_summary.clear();
-                #[cfg(target_os = "linux")]
-                {
-                    silent = false;
-                    final_quiet = false;
-                }
+                silent = false;
+                final_quiet = false;
                 if let Some(old) = restore {
                     input = old.input;
                     committed_prefix = old.prefix;
@@ -1475,6 +1468,7 @@ impl AgentHarness {
                             None
                         }
                     })
+                    .or_else(|| crate::local::shortcut(&input, &cfg.voice.shortcuts))
                     .or_else(|| crate::local::early_launch(&input, Some(&self.executor.apps)))
                     .or_else(|| {
                         crate::local::point_out(&input.text, last_snap.as_ref()?)
@@ -1496,6 +1490,9 @@ impl AgentHarness {
                     });
                 // A question about the user's pointer is for the planner, not a local click.
                 let direct = direct.filter(|_| input.pointer.is_none());
+                // Opening a terminal or another gated target goes to the planner, which asks first.
+                let direct = direct.filter(|d| !cfg.confirm_dialog_enabled
+                    || self.executor.approval_label(d.tool, &d.args, last_snap.as_ref()).is_none());
                 // Only classify an unresolved, complete request. Cache the hint over
                 // the one cold-readiness retry, never over a change of intent.
                 #[cfg(target_os = "linux")]
@@ -1525,8 +1522,11 @@ impl AgentHarness {
                 } else { (direct, false) };
                 #[cfg(not(target_os = "linux"))]
                 let jev_route = false;
+                // Opening or scrolling something is reversible and needs no model, so it doesn't wait for one.
+                let instant = cfg.instant_commands && direct.as_ref().is_some_and(|d| matches!(d.tool,
+                    "open_url" | "open_app" | "open_path" | "switch_tab" | "scroll" | "window_control"));
                 if !model_ready
-                    && (direct.is_some() || live_board
+                    && ((direct.is_some() && !instant) || live_board
                         || crate::bot::requested(&input.text)
                         || crate::tictactoe::requested(&input.text))
                 {
@@ -1765,7 +1765,7 @@ impl AgentHarness {
                         action_cancel_generation: cancel_epoch,
                         current_cancel_generation: self.hub.cancel_epoch(),
                         action_dom_generation: exec_gate.dom_generation(),
-                        provider_ready: model_ready,
+                        provider_ready: model_ready || instant,
                         tool,
                         args: &args,
                         bound_window: bound.as_ref(),
@@ -2474,12 +2474,9 @@ impl AgentHarness {
 
             // Build compact prompt for this step
             let mut turn_prompt = String::with_capacity(2048);
-            let spoken = cfg!(target_os = "linux")
-                && matches!(input.source, SteerSource::VoiceFinal | SteerSource::VoicePartial);
-            #[cfg(target_os = "linux")]
+            let spoken = matches!(input.source, SteerSource::VoiceFinal | SteerSource::VoicePartial);
             let check_audience = spoken && input.is_final && round == 1
                 && !buadive_voice::audience::addressed(&input.text);
-            #[cfg(target_os = "linux")]
             if check_audience {
                 turn_prompt.push_str(r#"This is live microphone speech. Natural requests, corrections, extra details, and follow-ups to earlier tasks are for you even without a name. Only for clear background conversation or speech to someone else, return exactly {"ignore":true} without a message or tools.
 "#);
@@ -2527,6 +2524,9 @@ impl AgentHarness {
             #[cfg(target_os = "linux")]
             if crate::linux_gameplay::blocks_requested(&input) && last_snap.as_ref().is_some_and(keyboard_game) {
                 turn_prompt.push_str("Emit steps first. Send each directional hotkey as a complete object immediately, with one key per step. No introductory text.\n");
+            }
+            if spoken && input.is_final && round == 1 && cfg.voice.cohere_spanish {
+                turn_prompt.push_str(&spanish_speech_hint(&cfg.voice.shortcuts));
             }
             if let Some(packet) = handoff_packet.take() {
                 turn_prompt.push_str(&packet);
@@ -3123,7 +3123,6 @@ impl AgentHarness {
             let stream_enabled = cfg.streaming_execution
                 && ProviderEngine::capabilities(&cfg.provider).supports_streaming_actions;
             // Do not dispatch speculative tools for ambiguous microphone speech.
-            #[cfg(target_os = "linux")]
             let stream_enabled = stream_enabled
                 && (!check_audience || buadive_voice::audience::direct_request(&input.text));
             let (delta_tx, mut delta_rx) = mpsc::unbounded_channel::<TurnDelta>();
@@ -3917,7 +3916,6 @@ impl AgentHarness {
             }
             // Tool counts cover the entire run, including paused tasks. They
             // cannot determine whether this particular utterance needs a reply.
-            #[cfg(target_os = "linux")]
             if matches!(decision, AgentDecision::Ignore)
                 || matches!(&decision, AgentDecision::Done { summary, .. }
                     if silent_voice_reply(summary, spoken))
@@ -3937,7 +3935,6 @@ impl AgentHarness {
                 break;
             }
             match decision {
-                #[cfg(target_os = "linux")]
                 AgentDecision::Ignore => unreachable!("handled before dispatch"),
                 AgentDecision::Done { thought, summary, quiet } => {
                     if let Some(th) = thought {
@@ -4857,7 +4854,6 @@ impl AgentHarness {
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("Completed.")
                                 .to_string();
-                            #[cfg(target_os = "linux")]
                             if silent_voice_reply(&final_summary, spoken) {
                                 silent = true;
                                 final_summary.clear();
@@ -7096,7 +7092,16 @@ fn provider_limit(raw: &str, provider: &str) -> Option<String> {
     })
 }
 
-#[cfg(target_os = "linux")]
+/// Speech recognition mishears names and drops words. The model knows the screen, so it can tell what
+/// was meant better than any fixed correction.
+fn spanish_speech_hint(mine: &[buadive_core::shortcuts::Shortcut]) -> String {
+    let names = buadive_core::shortcuts::names(mine);
+    format!(
+        "[SPANISH SPEECH] The request was transcribed from spoken Latin American Spanish and may contain misheard words. Work out what was meant from the screen and from the names this user says often: {}. Act on the most likely meaning when it is easy to undo. Ask in one short question when it isn't, or when the words make no sense. Write every message to the user in Latin American Spanish, with \"tú\" and never \"vos\". Type and search for names with their correct spelling.\n",
+        names.iter().take(60).cloned().collect::<Vec<_>>().join(", ")
+    )
+}
+
 fn silent_voice_reply(summary: &str, spoken: bool) -> bool {
     let line = summary.trim().trim_matches(['.', '!', '`', '*']).to_ascii_lowercase();
     // Older turns may still be present in a warm provider thread.
@@ -7104,7 +7109,6 @@ fn silent_voice_reply(summary: &str, spoken: bool) -> bool {
         "no action taken" | "no action needed" | "nothing to do"))
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn silent_voice_replies_do_not_hide_action_failures() {
     assert!(silent_voice_reply("IGNORE_SPEECH", true));

@@ -290,6 +290,12 @@ pub struct VoiceConfig {
     /// Send only finished sentences to the agent. Early guesses are often wrong, above all with noise.
     #[serde(default)]
     pub wait_for_end: bool,
+    /// Apps, sites and folders that open at once when they are named.
+    #[serde(default)]
+    pub shortcuts: Vec<crate::shortcuts::Shortcut>,
+    /// Show what was heard in the notch and the window. Hiding it does not change what is heard.
+    #[serde(default)]
+    pub show_transcript: bool,
     /// Write what Parakeet Ultra hears with Romanian letters. It picks an alphabet by itself, even Cyrillic.
     #[serde(default)]
     pub romanian_speech: bool,
@@ -390,6 +396,8 @@ impl Default for VoiceConfig {
             cohere_vietnamese: false,
             cohere_spanish: false,
             wait_for_end: false,
+            shortcuts: Vec::new(),
+            show_transcript: false,
             romanian_speech: false,
             vad_model_path,
             steer_word_stride: 3,
@@ -735,6 +743,9 @@ pub struct AppConfig {
     /// Short TTL for scoped provider readiness cache (seconds)
     #[serde(default = "default_readiness_ttl_secs")]
     pub readiness_ttl_secs: u64,
+    /// Open and scroll things without checking first that the model answers.
+    #[serde(default = "default_true")]
+    pub instant_commands: bool,
     /// Monitor network reachability & latency to distinguish weak internet from slow providers
     #[serde(default = "default_true")]
     pub network_health_monitoring: bool,
@@ -815,6 +826,7 @@ impl Default for AppConfig {
             pointer_independent_mode: default_pointer_protection(),
             controller_observation_mode: false,
             readiness_ttl_secs: default_readiness_ttl_secs(),
+            instant_commands: true,
             network_health_monitoring: true,
             notch_mode: NotchMode::Compact,
             floating_notch: false,

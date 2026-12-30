@@ -470,6 +470,7 @@ fn run_with_config(
                     pcm_rx,
                     cfg.contextual_correction,
                     cfg.wait_for_end,
+                    &cfg.shortcuts,
                     corrector,
                     &speaker_verifier,
                     speech_guard,
@@ -754,6 +755,7 @@ fn run_continuous_listening(
     pcm_rx: &mpsc::Receiver<Vec<f32>>,
     contextual_correction: bool,
     wait_for_end: bool,
+    shortcuts: &[buadive_core::shortcuts::Shortcut],
     corrector: &ContextSpeechCorrector,
     speaker_verifier: &SpeakerVerifier,
     speech_guard: &SpeechFeedbackGuard,
@@ -1114,7 +1116,11 @@ fn run_continuous_listening(
                 && hub.accepts_short_pause(&last_partial);
             #[cfg(not(target_os = "linux"))]
             let navigation_done = false;
-            let vad_done = ended || quiet_frames >= silence_limit || navigation_done;
+            // With whole sentences only, a request that is clearly complete needn't sit out the full pause.
+            let sentence_done = wait_for_end && !standby && !playback && quiet_frames >= 13
+                && !confirm_intercept.load(Ordering::Relaxed) && stt.decoded_through_pause()
+                && quiet_frames >= buadive_core::spanish::silence_frames(&last_partial, shortcuts, silence_limit);
+            let vad_done = ended || quiet_frames >= silence_limit || navigation_done || sentence_done;
             let max_len = speech_frames >= 900;
             if (finish && acc.len() < 512) || vad_done || max_len {
                 let final_text = stt.finalize().unwrap_or_else(|_| last_partial.clone());
@@ -1496,7 +1502,9 @@ fn interrupted_navigation_seals_the_clause_once_unless_stopped() {
 }
 
 #[cfg(not(target_os = "linux"))]
-use self::is_cancel_command as is_immediate_stop;
+fn is_immediate_stop(text: &str) -> bool {
+    !buadive_core::spanish::stop_may_go_on(text) && is_cancel_command(text)
+}
 
 #[cfg(target_os = "linux")]
 fn is_immediate_stop(text: &str) -> bool {
@@ -1505,7 +1513,20 @@ fn is_immediate_stop(text: &str) -> bool {
     let clean = text.trim().trim_end_matches(['.', '!', '?', ',']).to_lowercase();
     !matches!(clean.as_str(), "wait" | "hold on" | "hold up" | "never mind" | "nevermind"
         | "cancel that" | "forget it" | "dont do that" | "don't do that")
+        && !buadive_core::spanish::stop_may_go_on(text)
         && is_cancel_command(text)
+}
+
+#[test]
+fn spanish_stop_words_cancel_but_the_start_of_a_request_does_not() {
+    for text in ["¡Detente!", "Para.", "Basta ya", "Cancela", "Para todo", "Oye, para"] {
+        assert!(is_cancel_command(text), "{text}");
+    }
+    for text in ["Para mañana necesito un resumen", "Cancela la reunión", "Para la música", "No pares"] {
+        assert!(!is_cancel_command(text), "{text}");
+    }
+    // "Para" may still become "Para mañana ...", so only the finished sentence counts.
+    assert!(is_immediate_stop("Detente") && !is_immediate_stop("Para") && !is_immediate_stop("Cancela"));
 }
 
 #[cfg(target_os = "linux")]
@@ -1584,6 +1605,7 @@ fn is_cancel_command(text: &str) -> bool {
         .or_else(|| buadive_core::indonesian::command(text).map(Into::into))
         .or_else(|| buadive_core::romanian::command(text))
         .or_else(|| buadive_core::french::command(text))
+        .or_else(|| buadive_core::spanish::command(text))
         .unwrap_or(clean);
     let mut command = clean.as_str();
     let prefixes = ["okay ", "ok ", "hey ", "no ", "wait ", "please ", "just "].into_iter();

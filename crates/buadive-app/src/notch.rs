@@ -969,7 +969,8 @@ fn tick_notch_animation(hwnd: Window) {
         let mic_feedback = st.mic_until.is_some_and(|end| Instant::now() < end);
         let typing = st.typing_active || !st.draft.is_empty();
         st.expanded = typing || mic_feedback || listening || live.running || output_active || cli_booting || st.expanded_row.is_some();
-        let speech_str = resolve_speech_text(&voice, &live, st.stop_flash_until);
+        let show_heard = st.shared.config.read().voice.show_transcript;
+        let speech_str = resolve_speech_text(&voice, &live, st.stop_flash_until, show_heard);
         let rows = NotchRows {
             speech: &speech_str,
             flash: None,
@@ -985,7 +986,7 @@ fn tick_notch_animation(hwnd: Window) {
             reading_aloud: st.shared.voice.speech_guard().is_speaking(),
             monitoring: voice.monitoring,
             show_compact_output: compact && compact_output_visible,
-            partial: voice.partial_transcript.trim(),
+            partial: if show_heard { voice.partial_transcript.trim() } else { "" },
             network_badge: live.offline_retry.as_deref().or(live.network_badge.as_deref()),
             cli_startup: cli_startup.as_deref(),
             speaking,
@@ -1030,21 +1031,23 @@ fn tick_notch_animation(hwnd: Window) {
     render_and_present(hwnd);
 }
 
+/// `show` is false while the user keeps what was heard off the screen.
 fn resolve_speech_text(
     voice: &buadive_voice::VoiceUiState,
     live: &buadive_agent::LiveStatus,
     stop_flash_until: Option<Instant>,
+    show: bool,
 ) -> String {
     if stop_flash_until.is_some_and(|until| Instant::now() < until) {
         return "Stopped".to_string();
     }
-    if !voice.partial_transcript.is_empty() {
+    if show && !voice.partial_transcript.is_empty() {
         voice.partial_transcript.clone()
-    } else if live.running && !live.goal.is_empty() {
+    } else if show && live.running && !live.goal.is_empty() {
         live.goal.clone()
-    } else if !voice.last_heard.is_empty() {
+    } else if show && !voice.last_heard.is_empty() {
         voice.last_heard.clone()
-    } else if !live.goal.is_empty() {
+    } else if show && !live.goal.is_empty() {
         live.goal.clone()
     } else if voice.listening {
         "Listening…".to_string()
@@ -1104,7 +1107,8 @@ fn render_and_present(hwnd: Window) {
         && (!voice.partial_transcript.trim().is_empty()
             || voice.rms_level > 0.014
             || st.wave.iter().any(|&v| v > 0.18));
-    let speech = resolve_speech_text(&voice, &live, st.stop_flash_until);
+    let show_heard = st.shared.config.read().voice.show_transcript;
+    let speech = resolve_speech_text(&voice, &live, st.stop_flash_until, show_heard);
     let (activity, tools) = if compact {
         live.compact_tool().unwrap_or((live.activity, ""))
     } else {
@@ -1130,7 +1134,7 @@ fn render_and_present(hwnd: Window) {
         reading_aloud: st.shared.voice.speech_guard().is_speaking(),
         monitoring: voice.monitoring,
         show_compact_output: compact && compact_output_visible,
-        partial: voice.partial_transcript.trim(),
+        partial: if show_heard { voice.partial_transcript.trim() } else { "" },
         network_badge: live.offline_retry.as_deref().or(live.network_badge.as_deref()),
         cli_startup: cli_startup.as_deref(),
         speaking,

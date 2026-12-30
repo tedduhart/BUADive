@@ -86,7 +86,7 @@ pub(super) fn composer(s: &CompanionState, k: &Kit, stack: bool) -> El {
             .any(|label| label == status.as_str());
         (!startup).then_some(status)
     }
-        else if !s.voice_ui.partial_transcript.is_empty() { Some(&s.voice_ui.partial_transcript) }
+        else if s.cfg_snapshot.voice.show_transcript && !s.voice_ui.partial_transcript.is_empty() { Some(&s.voice_ui.partial_transcript) }
         else { s.toast.as_ref() };
     let mut panel = col().w_full().px(28.).pb(26.).pt(14.).gap(10.).fill(bg_void());
     if let Some(ref net_msg) = s.live_status.network_prompt {

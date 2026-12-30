@@ -315,7 +315,6 @@ struct MoonshineWindowedStream {
     preroll_pcm: Vec<f32>,
     voiced_samples: usize,
     quiet_samples: usize,
-    #[cfg(target_os = "linux")]
     last_voiced_end: usize,
     last_decoded_len: usize,
     last_decode: Duration,
@@ -324,7 +323,6 @@ struct MoonshineWindowedStream {
 impl MoonshineWindowedStream {
     // Let Cohere decode the last word during the existing VAD wait. Keep all
     // samples until the utterance ends in case the speaker continues.
-    #[cfg(target_os = "linux")]
     const COHERE_TAIL: usize = 5_120; // 320 ms at 16 kHz
 
     fn reset(&mut self) {
@@ -339,11 +337,8 @@ impl MoonshineWindowedStream {
         self.voiced_samples = 0;
         self.quiet_samples = 0;
         self.last_decoded_len = 0;
-        #[cfg(target_os = "linux")]
-        {
-            self.last_voiced_end = 0;
-            self.last_decode = Duration::ZERO;
-        }
+        self.last_voiced_end = 0;
+        self.last_decode = Duration::ZERO;
     }
 
     fn append_frame(&mut self, samples: &[f32], voiced: bool) {
@@ -352,8 +347,7 @@ impl MoonshineWindowedStream {
             self.voiced_samples += samples.len();
             // Even soft voiced audio invalidates an earlier tail decode. The
             // RMS-based breath detector alone cannot establish that here.
-            #[cfg(target_os = "linux")]
-            { self.last_voiced_end = self.window_pcm.len(); }
+            self.last_voiced_end = self.window_pcm.len();
         }
         let energy = samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32;
         if !voiced || energy.sqrt() < 0.0020 {
@@ -368,12 +362,6 @@ impl MoonshineWindowedStream {
         self.window_pcm.len() - self.quiet_samples.saturating_sub(family.max_quiet_tail()).min(self.window_pcm.len())
     }
 
-    #[cfg(not(target_os = "linux"))]
-    fn has_decoded_tail(&self, _: SttModelFamily) -> bool {
-        false
-    }
-
-    #[cfg(target_os = "linux")]
     fn has_decoded_tail(&self, family: SttModelFamily) -> bool {
         family == SttModelFamily::CohereTranscribe2
             && self.last_decoded_len >= self.last_voiced_end + Self::COHERE_TAIL
@@ -385,7 +373,6 @@ impl MoonshineWindowedStream {
         if self.voiced_samples < 5_120 || len < family.first_decode_len() {
             return false;
         }
-        #[cfg(target_os = "linux")]
         if family == SttModelFamily::CohereTranscribe2 {
             let tail_end = self.last_voiced_end + Self::COHERE_TAIL;
             if len >= tail_end {
@@ -797,7 +784,6 @@ impl TranscribeEngine {
             let cur_len = self.moonshine_window.window_pcm.len();
             let voiced_len = self.moonshine_window.voiced_samples;
             let quiet_len = self.moonshine_window.quiet_samples;
-            #[cfg(target_os = "linux")]
             let quiet_len = if self.model_family == SttModelFamily::CohereTranscribe2 {
                 // A quiet correction after a pause is still part of the window.
                 cur_len - self.moonshine_window.last_voiced_end
@@ -865,7 +851,6 @@ impl TranscribeEngine {
 
     /// A cadence partial may lag the user's last word. Only a decode that
     /// includes the speech tail is suitable for a shorter endpoint.
-    #[cfg(target_os = "linux")]
     pub(crate) fn decoded_through_pause(&self) -> bool {
         let w = &self.moonshine_window;
         self.model_family == SttModelFamily::CohereTranscribe2
@@ -1106,7 +1091,6 @@ mod tests {
         assert_eq!(SttModelFamily::MoonshineStreaming.decode_cadence(48_000, slow), 6_720);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn cohere_decodes_once_during_silence_and_keeps_audio_for_corrections() {
         let family = SttModelFamily::CohereTranscribe2;

@@ -1,8 +1,296 @@
-//! Spanish button and text box labels, so sending, paying and deleting ask for approval in apps and
-//! websites that are shown in Spanish. Spoken Spanish goes to the provider like any other language.
+//! Spanish command phrases, mapped onto the English ones the local matchers already know, and the
+//! Spanish labels of controls that send, publish, buy, move money or delete.
+//!
+//! A command must match a known phrase completely after polite words are removed, so "baja" scrolls
+//! and "baja el archivo" goes to the model. The model always receives the user's own words.
+
+/// Whole utterances. The first verb is in the "tú" imperative: `imperative` brings "abrir", "abra"
+/// and "ábreme" here.
+const PHRASES: &[(&str, &[&str])] = &[
+    ("stop", &[
+        "para", "para para", "para eso", "para ya", "detente", "deten eso", "deten", "alto", "basta", "basta ya", "frena", "stop",
+        "quieto", "no sigas", "deja de escribir", "deja de hacer clic", "deja de dibujar", "no hagas nada", "no toques nada",
+    ]),
+    ("cancel", &["cancela", "cancela eso", "cancela la tarea"]),
+    ("stop everything", &["para todo", "deten todo", "cancela todo"]),
+    ("wait", &["espera", "espera un poco", "espera un momento", "espera un segundo", "un momento", "un segundo", "esperate"]),
+    ("scratch that", &["olvidalo", "olvida eso", "dejalo", "deja eso", "deja", "descarta eso"]),
+    ("never mind", &["no importa", "da igual", "da lo mismo", "nada", "no nada", "no te preocupes"]),
+    ("continue", &["continua", "sigue", "sigue asi", "adelante", "dale", "prosigue"]),
+    ("yes", &["si", "asi es", "claro", "claro que si", "por supuesto"]),
+    ("no", &["no"]),
+    ("okay", &["de acuerdo", "esta bien", "vale", "listo"]),
+    ("go back", &["atras", "vuelve", "vuelve atras", "ve atras", "vuelve a la pagina anterior", "pagina anterior", "ve a la pagina anterior"]),
+    ("go forward", &["avanza", "ve adelante", "pagina siguiente", "ve a la pagina siguiente"]),
+    ("refresh page", &["actualiza", "actualiza la pagina", "recarga", "recarga la pagina", "refresca", "refresca la pagina"]),
+    ("close tab", &["cierra la pestana", "cierra esta pestana", "cierra pestana", "cierra la pagina", "cierra esta pagina"]),
+    ("new tab", &["nueva pestana", "pestana nueva", "abre una pestana", "abre una pestana nueva", "abre una nueva pestana", "abre otra pestana"]),
+    ("next tab", &["siguiente pestana", "pestana siguiente", "ve a la siguiente pestana", "cambia de pestana", "cambia a la siguiente pestana"]),
+    ("previous tab", &["pestana anterior", "ve a la pestana anterior", "vuelve a la pestana anterior", "cambia a la pestana anterior"]),
+    ("reopen closed tab", &["reabre la pestana", "reabre la ultima pestana", "vuelve a abrir la pestana", "vuelve a abrir la ultima pestana"]),
+    ("undo", &["deshaz", "deshaz eso", "deshaz lo ultimo", "deshaz el ultimo cambio"]),
+    ("redo", &["rehaz", "rehaz eso"]),
+    ("copy", &["copia", "copia eso", "copia esto", "copia el texto", "copialo"]),
+    ("paste", &["pega", "pega eso", "pega esto", "pega aqui", "pegalo", "pegalo aqui", "pega el texto"]),
+    ("cut", &["corta el texto", "corta esto", "cortalo"]),
+    ("select all", &["selecciona todo", "selecciona todo el texto", "marca todo"]),
+    ("save", &["guarda", "guardalo", "guarda esto", "guarda el archivo", "guarda el documento", "guarda los cambios"]),
+    ("zoom in", &["acerca", "acercate", "haz zoom", "zoom", "aumenta el zoom", "agranda la pagina"]),
+    ("zoom out", &["aleja", "alejate", "quita zoom", "reduce el zoom", "achica la pagina"]),
+    ("reset zoom", &["zoom normal", "tamano normal", "quita el zoom"]),
+    ("find on page", &["busca en la pagina", "busca en esta pagina"]),
+    ("press enter", &["presiona enter", "aprieta enter", "pulsa enter", "dale enter", "dale a enter", "enter"]),
+    ("press escape", &["presiona escape", "aprieta escape", "pulsa escape", "escape"]),
+    ("volume up", &[
+        "sube el volumen", "sube un poco el volumen", "sube volumen", "sube el sonido", "mas fuerte", "un poco mas fuerte",
+        "aumenta el volumen", "pon mas fuerte", "mas volumen",
+    ]),
+    ("volume down", &[
+        "baja el volumen", "baja un poco el volumen", "baja volumen", "baja el sonido", "mas bajito", "un poco mas bajo el volumen",
+        "reduce el volumen", "menos volumen",
+    ]),
+    ("mute", &["silencia", "silencia el sonido", "quita el sonido", "quita el volumen", "silencio", "pon en silencio", "mutea"]),
+    ("unmute", &["activa el sonido", "pon el sonido", "quita el silencio"]),
+    ("pause", &["pausa", "pon pausa", "pon en pausa", "pausa la musica", "pausa el video", "para la musica", "para el video"]),
+    ("play", &["reproduce", "dale play", "play", "quita la pausa", "reanuda", "reanuda la musica", "reanuda el video"]),
+    ("fullscreen", &["pantalla completa", "pon pantalla completa", "pon en pantalla completa", "pon el video en pantalla completa"]),
+    ("exit fullscreen", &["sal de pantalla completa", "sal de la pantalla completa", "quita la pantalla completa", "quita pantalla completa"]),
+    ("next track", &["siguiente cancion", "cancion siguiente", "cambia la cancion", "cambia de cancion", "pasa la cancion", "salta la cancion"]),
+    ("previous track", &["cancion anterior", "vuelve a la cancion anterior", "pon la cancion anterior"]),
+    ("minimize window", &["minimiza", "minimiza la ventana", "minimiza esta ventana"]),
+    ("maximize window", &["maximiza", "maximiza la ventana", "agranda la ventana"]),
+    ("page down", &["baja una pagina"]),
+    ("page up", &["sube una pagina"]),
+    ("scroll down", &["baja", "baja mas", "baja la pagina", "sigue bajando", "mas abajo", "hacia abajo", "abajo"]),
+    ("scroll down a bit", &["baja un poco", "baja un poco mas", "baja un poquito", "un poco mas abajo"]),
+    ("scroll up", &["sube", "sube mas", "sube la pagina", "sigue subiendo", "mas arriba", "hacia arriba", "arriba"]),
+    ("scroll up a bit", &["sube un poco", "sube un poco mas", "sube un poquito", "un poco mas arriba"]),
+    ("scroll to the top", &[
+        "sube al principio", "sube al inicio", "sube hasta arriba", "sube todo", "ve al principio", "ve al inicio de la pagina",
+        "ve hasta arriba", "ve arriba del todo", "vuelve arriba",
+    ]),
+    ("scroll to the bottom", &["baja al final", "baja hasta abajo", "baja todo", "baja hasta el final", "ve al final", "ve al final de la pagina", "ve hasta abajo"]),
+];
+
+const FILLERS: &[&str] = &[
+    "eh", "em", "este", "bueno", "ya", "a ver", "oye", "mira", "hola", "ok", "okay", "ahora", "entonces", "por favor", "porfa", "porfavor",
+    "porfis", "me puedes", "puedes", "podrias", "me podrias", "quiero que", "quisiera que", "necesito que", "quiero", "necesito",
+    "por fa", "y", "me",
+];
+
+const TRAILERS: &[&str] = &[
+    "por favor", "porfa", "porfavor", "porfis", "por fa", "gracias", "ahora", "ya", "ahora mismo", "al tiro", "altiro", "rapido",
+    "de nuevo", "pues", "po",
+];
+
+/// Verb forms people use to ask for the same thing, including "vos" and "usted".
+const VERBS: &[(&str, &[&str])] = &[
+    ("abre", &["abrir", "abras", "abra", "abreme", "abri", "abrirme", "abrime", "lanza", "lanzar", "inicia", "iniciar", "ejecuta"]),
+    ("cierra", &["cerrar", "cierres", "cierre", "cierrame", "cerra"]),
+    ("pon", &["poner", "pongas", "ponga", "ponme", "ponerme", "pone", "poneme", "coloca", "colocar"]),
+    ("busca", &["buscar", "busques", "busque", "buscame", "buscarme", "encuentra", "encuentrame"]),
+    ("ve", &["ir", "vaya", "vayas", "anda", "vamos", "entra", "entrar", "navega", "llevame"]),
+    ("vuelve", &["volver", "vuelvas", "vuelva", "volve", "regresa", "regresar", "regrese", "devuelvete"]),
+    ("sube", &["subir", "subas", "suba", "subi", "subele"]),
+    ("baja", &["bajar", "bajes", "baje", "bajale"]),
+    ("muestra", &["mostrar", "muestres", "muestre", "muestrame", "mostrame", "ensename"]),
+    ("deten", &["detener", "detenga", "detengas"]),
+    ("detente", &["detengase"]),
+    ("para", &["parar", "pares", "pare", "parate"]),
+    ("cancela", &["cancelar", "canceles", "cancele"]),
+    ("espera", &["esperar", "espere", "esperes"]),
+    ("continua", &["continuar", "continue"]),
+    ("sigue", &["seguir", "siga", "segui"]),
+    ("quita", &["quitar", "quites", "quite", "quitale", "saca", "sacar", "sacale"]),
+    ("silencia", &["silenciar", "silencie"]),
+    ("guarda", &["guardar", "guardes", "guarde"]),
+    ("copia", &["copiar", "copies", "copie"]),
+    ("pega", &["pegar", "pegues", "pegue"]),
+    ("corta", &["cortar", "cortes", "corte"]),
+    ("selecciona", &["seleccionar", "selecciones", "seleccione"]),
+    ("deshaz", &["deshacer", "deshaga", "deshace"]),
+    ("rehaz", &["rehacer", "rehaga", "rehace"]),
+    ("actualiza", &["actualizar", "actualice"]),
+    ("recarga", &["recargar", "recargue"]),
+    ("refresca", &["refrescar", "refresque"]),
+    ("maximiza", &["maximizar", "maximice"]),
+    ("minimiza", &["minimizar", "minimice"]),
+    ("reproduce", &["reproducir", "reproduzca", "reproduceme", "toca", "tocame", "tocar"]),
+    ("pausa", &["pausar", "pause", "pausees"]),
+    ("cambia", &["cambiar", "cambies", "cambie", "cambiate"]),
+    ("reabre", &["reabrir", "reabra"]),
+    ("sal", &["salir", "salga", "salte"]),
+    ("presiona", &["presionar", "presione"]),
+    ("aumenta", &["aumentar", "aumente"]),
+    ("reduce", &["reducir", "reduzca", "disminuye"]),
+];
+
+const ON_YOUTUBE: &[&str] = &["en youtube", "en you tube", "en yutub", "en yutu"];
+const ON_THE_WEB: &[&str] = &["en google", "en internet", "en la web"];
+
+fn imperative(word: &str) -> &str {
+    VERBS.iter().find(|(_, forms)| forms.contains(&word)).map_or(word, |(verb, _)| verb)
+}
+
+/// `rest` of `text` after the whole words `prefix`.
+fn after<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let rest = text.strip_prefix(prefix)?;
+    if rest.is_empty() { Some(rest) } else { rest.strip_prefix(' ') }
+}
+
+/// Folded words without polite ones around them, the first verb in the "tú" imperative.
+fn request(raw: &str) -> String {
+    let folded = fold(raw);
+    let mut all = words(&folded);
+    all.dedup();
+    let joined = all.join(" ");
+    let mut text = joined.as_str();
+    loop {
+        let before = text;
+        if let Some(rest) = FILLERS.iter().filter_map(|f| after(text, f)).filter(|r| !r.is_empty()).min_by_key(|r| r.len()) {
+            text = rest;
+        }
+        for tail in TRAILERS {
+            if let Some(rest) = text.strip_suffix(tail).and_then(|r| r.strip_suffix(' ')) {
+                text = rest;
+            }
+        }
+        if text == before {
+            break;
+        }
+    }
+    let (first, rest) = text.split_once(' ').unwrap_or((text, ""));
+    let verb = imperative(first);
+    if rest.is_empty() { verb.to_owned() } else { format!("{verb} {rest}") }
+}
+
+fn lookup(text: &str) -> Option<&'static str> {
+    PHRASES.iter().find(|(_, forms)| forms.contains(&text)).map(|(english, _)| *english)
+}
+
+/// The English command for a complete Spanish one: "Sube el volumen, por favor." -> "volume up".
+pub fn command(raw: &str) -> Option<String> {
+    // Whole phrases first, because "ya" and "para" are also polite words or endings.
+    let folded = fold(raw);
+    let mut all = words(&folded);
+    all.dedup();
+    if let Some(english) = lookup(&all.join(" ")).or_else(|| lookup(&request(raw))) {
+        return Some(english.into());
+    }
+    search(raw)
+}
+
+/// "Busca recetas de pan en YouTube" -> "search youtube for recetas de pan". Without a place, only
+/// "busca ... en Google" and YouTube count: "busca el archivo" is about this computer.
+fn search(raw: &str) -> Option<String> {
+    let text = request(raw);
+    let rest = after(&text, "busca").or_else(|| after(&text, "pon")).or_else(|| after(&text, "reproduce"))
+        .or_else(|| after(&text, "abre youtube y busca"))?;
+    if text.starts_with("abre youtube y busca") {
+        return query(rest).map(|q| format!("search youtube for {q}"));
+    }
+    let on = |places: &[&str]| places.iter().find_map(|p| {
+        after(rest, p).map(str::to_owned).or_else(|| rest.strip_suffix(p)?.strip_suffix(' ').map(str::to_owned))
+    });
+    if let Some(what) = on(ON_YOUTUBE) {
+        let what = query(&what)?;
+        return Some(if text.starts_with("busca") { format!("search youtube for {what}") } else { format!("play {what} on youtube") });
+    }
+    text.starts_with("busca").then(|| on(ON_THE_WEB)).flatten().and_then(|w| query(&w)).map(|q| format!("search google for {q}"))
+}
+
+/// The words to look for, or `None` when they hold another request ("... y abre el primero").
+fn query(text: &str) -> Option<String> {
+    let all: Vec<&str> = text.split_whitespace().collect();
+    let goes_on = all.windows(2).any(|w| matches!(w[0], "y" | "luego" | "despues") && VERBS.iter().any(|(v, _)| *v == imperative(w[1])));
+    (text.chars().count() >= 2 && all.len() <= 12 && !goes_on).then(|| text.to_owned())
+}
+
+/// What to open in "Abre YouTube", "Llévame a Gmail" or "Vuelve a Figma", and the request that follows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opening {
+    pub name: String,
+    /// "Vuelve a ..." returns to something that is already open.
+    pub back: bool,
+    /// Another request follows: "Abre YouTube y busca recetas".
+    pub goes_on: bool,
+}
+
+pub fn opening(raw: &str) -> Option<Opening> {
+    let text = request(raw);
+    let (rest, back) = ["abre", "ve a", "ve al", "muestra", "pon"].iter().find_map(|v| after(&text, v)).map(|r| (r, false))
+        .or_else(|| ["vuelve a", "vuelve al", "cambia a", "cambia al"].iter().find_map(|v| after(&text, v)).map(|r| (r, true)))?;
+    let (name, goes_on) = [" y luego ", " y despues ", " y "].iter().find_map(|sep| rest.split_once(sep))
+        // "Abre YouTube y ..." stopped before the second request.
+        .or_else(|| [" y luego", " y despues", " y"].iter().find_map(|end| rest.strip_suffix(end)).map(|name| (name, "")))
+        .map_or((rest, false), |(name, _)| (name, true));
+    let mut name = name;
+    for group in [
+        &["la aplicacion ", "la app ", "la pagina de ", "la pagina ", "el sitio de ", "el sitio ", "la carpeta de ", "la carpeta ", "el programa "][..],
+        &["el ", "la ", "los ", "las ", "mi ", "mis ", "de "][..],
+    ] {
+        name = group.iter().find_map(|p| name.strip_prefix(p)).unwrap_or(name);
+    }
+    (!name.trim().is_empty()).then(|| Opening { name: name.trim().to_owned(), back, goes_on })
+}
+
+/// Whether the sentence starts by asking for something to be done, so its first safe step can run
+/// while the rest is still being planned.
+pub fn is_request(raw: &str) -> bool {
+    const ASKS: &[&str] = &[
+        "escribe", "escribeme", "haz", "hazme", "crea", "creame", "envia", "enviale", "manda", "mandale", "responde", "respondele",
+        "lee", "leeme", "resume", "resumeme", "explica", "explicame", "traduce", "dime", "agrega", "anade", "elimina", "borra",
+        "mueve", "descarga", "sube", "compra", "revisa", "dibuja", "edita", "corrige", "calcula", "programa", "agenda", "llena",
+        "completa", "ordena", "organiza", "compara", "haz clic", "clic",
+    ];
+    let text = request(raw);
+    let first = text.split(' ').next().unwrap_or("");
+    text.contains(' ') && (ASKS.contains(&first) || VERBS.iter().any(|(verb, _)| *verb == first))
+}
+
+/// How many 32 ms frames of silence end the sentence `heard` so far, up to `limit`. A complete command
+/// or a known place needs no more words. A sentence that ends in a full stop probably doesn't either.
+pub fn silence_frames(heard: &str, mine: &[crate::shortcuts::Shortcut], limit: usize) -> usize {
+    let known = command(heard).is_some()
+        || opening(heard).is_some_and(|o| !o.goes_on && crate::shortcuts::find(&o.name, mine).is_some());
+    let ended = heard.trim_end().ends_with(['.', '!', '?']) && heard.split_whitespace().count() >= 4;
+    let wanted = if known { 13 } else if ended { 17 } else { limit };
+    wanted.min(limit)
+}
+
+/// Whether the whole text stops, pauses or drops the task.
+pub fn is_control(raw: &str) -> bool {
+    command(raw).is_some_and(|c| matches!(c.as_str(), "stop" | "cancel" | "stop everything" | "wait" | "scratch that" | "never mind"))
+}
+
+/// A complete "Para" or "Cancela" that must stop the task at once.
+pub fn is_stop(raw: &str) -> bool {
+    command(raw).is_some_and(|c| matches!(c.as_str(), "stop" | "cancel" | "stop everything"))
+}
+
+/// "Para" and "Cancela" also start other requests: "Para mañana ...", "Cancela la reunión".
+pub fn stop_may_go_on(raw: &str) -> bool {
+    let folded = fold(raw);
+    matches!(words(&folded).as_slice(), ["para" | "cancela" | "cancelar" | "alto" | "deten" | "frena"])
+}
+
+/// "Gracias", "Perfecto": courtesy that must not interrupt or extend a running task.
+pub fn is_thanks(raw: &str) -> bool {
+    let folded = fold(raw);
+    matches!(words(&folded).join(" ").as_str(), "gracias" | "muchas gracias" | "mil gracias" | "gracias a ti" | "perfecto" | "genial"
+        | "excelente" | "buenisimo" | "bacan" | "super" | "que bien" | "muy bien" | "bien hecho" | "buen trabajo" | "te pasaste")
+}
+
+/// A task that deletes something must not be resumed on its own after an interruption.
+pub fn is_destructive(goal: &str) -> bool {
+    let folded = fold(goal);
+    let all = words(&folded);
+    all.iter().any(|w| matches!(*w, "elimina" | "eliminar" | "borra" | "borrar" | "borre" | "elimine" | "desinstala" | "desinstalar"))
+        || all.join(" ").contains("vacia la papelera")
+}
 
 /// Lower case without accents, so "Envía", "ENVÍA" and a decomposed "Envi\u{301}a" are the same.
-fn fold(s: &str) -> String {
+pub fn fold(s: &str) -> String {
     s.chars()
         .flat_map(char::to_lowercase)
         .filter(|c| !matches!(c, '\u{300}'..='\u{36f}'))
@@ -111,6 +399,77 @@ pub fn is_search_field(label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_commands_map_to_known_english_ones() {
+        for (es, en) in [
+            ("Para.", "stop"), ("¡Detente!", "stop"), ("Para, para, para", "stop"), ("Basta ya", "stop"), ("Cancela", "cancel"),
+            ("Cancelar", "cancel"), ("Olvídalo", "scratch that"), ("Espera un momento", "wait"), ("No importa", "never mind"),
+            ("Baja", "scroll down"), ("Baja un poco, por favor", "scroll down a bit"), ("Sube al inicio", "scroll to the top"),
+            ("¿Puedes subir el volumen?", "volume up"), ("Bájale el volumen", "volume down"), ("Silencio", "mute"),
+            ("Cierra la pestaña", "close tab"), ("Quiero que cierres esta pestaña", "close tab"), ("Nueva pestaña", "new tab"),
+            ("Oye, deshaz eso", "undo"), ("Copiar", "copy"), ("Pégalo aquí", "paste"), ("Selecciona todo", "select all"),
+            ("Pantalla completa", "fullscreen"), ("Siguiente canción", "next track"), ("Pausa la música", "pause"),
+            ("Busca recetas de pan en YouTube", "search youtube for recetas de pan"),
+            ("Busca en YouTube recetas de pan", "search youtube for recetas de pan"),
+            ("Abre YouTube y busca recetas de pan", "search youtube for recetas de pan"),
+            ("Búscame vuelos a Santiago en Google, porfa", "search google for vuelos a santiago"),
+            ("Pon música chilena en YouTube", "play musica chilena on youtube"),
+        ] {
+            assert_eq!(command(es).as_deref(), Some(en), "{es}");
+        }
+    }
+
+    #[test]
+    fn requests_for_the_model_are_left_alone() {
+        for text in [
+            "Baja el archivo que me mandó Ana", "Para la reunión de mañana prepara un resumen", "Abre el correo de María",
+            "Busca el contrato", "Busca vuelos en Google y abre el primero", "Copia el título en una nota", "Sube la foto a Instagram",
+            "¿Qué hora es?", "Cancela la reunión del lunes", "Cierra la sesión", "Stop the music", "Para qué sirve este botón",
+            "Guarda este correo en la carpeta de clientes", "",
+        ] {
+            assert_eq!(command(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn openings_name_the_destination_and_what_follows() {
+        let open = |name: &str, back, goes_on| Some(Opening { name: name.into(), back, goes_on });
+        assert_eq!(opening("Abre YouTube."), open("youtube", false, false));
+        assert_eq!(opening("¿Me puedes abrir la calculadora, por favor?"), open("calculadora", false, false));
+        assert_eq!(opening("Ábreme la página de Canva"), open("canva", false, false));
+        for text in ["Llévame a Gmail", "Ve a Gmail", "Entra a Gmail"] {
+            assert_eq!(opening(text), open("gmail", false, false), "{text}");
+        }
+        assert_eq!(opening("Vuelve a Figma"), open("figma", true, false));
+        assert_eq!(opening("Abre Notas y escribe una lista de compras"), open("notas", false, true));
+        assert_eq!(opening("Cierra Safari"), None);
+    }
+
+    #[test]
+    fn a_known_command_ends_sooner_than_an_open_sentence() {
+        for (text, frames) in [
+            ("Abre YouTube.", 13), ("Abre espotifai", 13), ("Sube el volumen.", 13), ("Detente", 13),
+            ("Escribe un correo a María.", 17), ("Escribe un correo a", 24), ("Abre YouTube y", 24), ("Abre el", 24), ("Hola.", 24),
+        ] {
+            assert_eq!(silence_frames(text, &[], 24), frames, "{text}");
+        }
+        assert_eq!(silence_frames("Escribe un correo a María.", &[], 12), 12);
+        assert!(is_request("Escribe un correo a María") && is_request("¿Me puedes buscar el contrato?"));
+        assert!(!is_request("Creo que Ana viene mañana") && !is_request("Oye, ¿viste el partido de ayer?"));
+    }
+
+    #[test]
+    fn stopping_works_in_one_word_but_not_inside_a_request() {
+        for text in ["Para", "¡Para!", "Detente", "Cancela", "Stop", "Para todo", "Ya para"] {
+            assert!(is_stop(text), "{text}");
+        }
+        for text in ["Para mañana", "Para la música", "Espera", "No pares", "Cancela la suscripción"] {
+            assert!(!is_stop(text), "{text}");
+        }
+        assert!(is_control("Olvídalo") && is_thanks("¡Muchas gracias!") && !is_thanks("Gracias por abrir Canva"));
+        assert!(is_destructive("Borra el archivo viejo") && !is_destructive("Abre el archivo viejo"));
+    }
 
     #[test]
     fn labels_that_send_pay_or_delete_need_approval() {

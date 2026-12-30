@@ -153,7 +153,7 @@ fn imperative(line: &str) -> bool {
 /// A clear imperative can stream the first planned action. Ambiguous speech
 /// waits for the full audience decision, even during a conversation.
 pub fn direct_request(raw: &str) -> bool {
-    imperative(&words(raw)) && !side_conversation(raw)
+    (imperative(&words(raw)) || buadive_core::spanish::is_request(raw)) && !side_conversation(raw)
 }
 
 // Two-word, fixed destinations only. In particular, "Open YouTube" alone

@@ -110,6 +110,16 @@ static PHRASES: LazyLock<Vec<(String, AppCommand)>> = LazyLock::new(|| {
     add(ShowNotch, &["montre", "montrer", "affiche", "afficher", "remets", "remettre"], &notch_fr, "");
     add(OpenWindow, &["ouvre", "ouvrir", "montre", "affiche", "afficher"],
         &["bua dive", "buadive", "ta fenetre", "tes parametres", "tes reglages", "la fenetre de bua dive"], "");
+    // Spanish, without accents.
+    add(StopListening, &["deja de"], &["escuchar", "escucharme", "oir"], "");
+    add(StopListening, &["no", "ya no"], &["escuches", "me escuches"], "");
+    add(StopListening, &["apaga", "apagar", "silencia", "silenciar", "desactiva", "desactivar", "cierra"],
+        &["el microfono", "tu microfono", "microfono", "el micro", "el mic"], "");
+    let notch_es = ["el notch", "notch", "la barra", "tu barra"];
+    add(HideNotch, &["oculta", "ocultar", "esconde", "esconder", "quita", "cierra"], &notch_es, "");
+    add(ShowNotch, &["muestra", "mostrar", "muestrame"], &notch_es, "");
+    add(OpenWindow, &["abre", "abrir", "muestra", "muestrame"], &["tu ventana", "tus ajustes", "tu configuracion"], "");
+    add(HideOutput, &["oculta", "cierra", "quita"], &["la respuesta", "el mensaje"], "");
     add(HideOutput, &["hide", "dismiss", "close"], &[
         "output", "the output", "the notch output", "notch output", "the reply", "reply", "the answer",
     ], "");
@@ -133,6 +143,7 @@ const LEADING: &[&str] = &[
     "te rog", "va rog", "poti sa", "hai", "si", "apoi", "acum",
     "tu peux", "peux tu", "est ce que tu peux", "sil te plait", "stp", "svp", "et", "puis", "ensuite", "maintenant", "bon", "alors",
     "faut", "il faut", "essaie de",
+    "por favor", "porfa", "oye", "ahora", "puedes", "ya",
 ];
 const TRAILING: &[&str] = &[
     "please", "now", "right now", "for now", "for me", "for a while", "for a bit", "anymore",
@@ -141,6 +152,7 @@ const TRAILING: &[&str] = &[
     "makasih", "terima kasih",
     "te rog", "va rog", "acum", "un pic", "putin", "din nou", "mersi", "multumesc",
     "sil te plait", "sil vous plait", "stp", "svp", "maintenant", "un peu", "pour linstant", "encore", "merci",
+    "por favor", "porfa", "gracias", "ahora", "un rato",
 ];
 
 struct Scan {
@@ -160,7 +172,7 @@ fn longest<'a>(text: &str, entries: impl Iterator<Item = &'a str>) -> Option<usi
 }
 
 fn scan(raw: &str) -> Scan {
-    let text = crate::french::fold(&crate::romanian::fold(raw)).replace(['\'', '’'], "");
+    let text = crate::french::fold(&crate::spanish::fold(&crate::romanian::fold(raw))).replace(['\'', '’'], "");
     let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let mut rest = words.join(" ");
     let mut commands = Vec::new();
