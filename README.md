@@ -210,7 +210,7 @@ See the [Linux setup and desktop compatibility guide](docs/linux.md) for runtime
 - Open **Settings → Updates** to check manually. BUA Dive checks public GitHub releases at launch and every six hours. It stages newer stable installers with a matching GitHub SHA-256 digest. Installed builds apply them on normal exit or when you choose **Install and restart**. Portable builds only install on explicit restart. Updates do not change your settings or voice files.
 - To remove the app, exit it and delete the per-user installation folder and Start menu shortcut. Your settings in `%APPDATA%\BUADive-Computer` and optional local speech files are separate.
 
-## Ted's Voice Control
+## Ted's SuperDive
 
 This fork adds a personal edition with its own name and icon, a Spanish interface, a light window and only the settings in use. The notch stays black. Build it on a Mac with:
 
@@ -218,7 +218,7 @@ This fork adds a personal edition with its own name and icon, a Spanish interfac
 EDITION=personal ./scripts/package-mac.sh
 ```
 
-It is a separate app from BUA Dive and does not update itself. It keeps the same settings and speech models. **Mis accesos** in its settings lists the apps, sites and folders that open at once when you say “Abre …”, one per line as `Nombre, otro nombre | destino`. The list stays in the local configuration file. Without `EDITION` the script builds BUA Dive.
+It is a separate app from BUA Dive and does not update itself. It keeps the same settings and speech models. **Mis accesos** in its settings lists the apps, sites and folders that open at once when you say “Abre …”, one per line as `Nombre, otro nombre | destino`. The list stays in the local configuration file. Installed apps work without adding them. Names are matched by sound, so “Ahora Finder” still opens Finder, and a name that is heard wrong opens at once after Claude has worked it out twice. **Olvidar** removes a learned name. Without `EDITION` the script builds BUA Dive.
 
 BUA Dive is made by [Ali Sharjeel](https://github.com/AliSharjeell/BUADive) and shared under the MIT license.
 

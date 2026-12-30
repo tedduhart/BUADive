@@ -7,7 +7,7 @@ use std::{
 };
 
 pub const ASSET: &str = "BUA-Dive-macOS-arm64.zip";
-const BUNDLE: &str = if buadive_core::edition::PERSONAL { "Ted's Voice Control.app" } else { "BUA Dive.app" };
+const BUNDLE: &str = if buadive_core::edition::PERSONAL { "Ted's SuperDive.app" } else { "BUA Dive.app" };
 
 /// The running bundle, or an error for a bare `buadive` binary.
 pub fn installed_path() -> Result<PathBuf> {

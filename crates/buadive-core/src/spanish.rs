@@ -75,7 +75,7 @@ const PHRASES: &[(&str, &[&str])] = &[
 const FILLERS: &[&str] = &[
     "eh", "em", "este", "bueno", "ya", "a ver", "oye", "mira", "hola", "ok", "okay", "ahora", "entonces", "por favor", "porfa", "porfavor",
     "porfis", "me puedes", "puedes", "podrias", "me podrias", "quiero que", "quisiera que", "necesito que", "quiero", "necesito",
-    "por fa", "y", "me",
+    "por fa", "y", "me", "superdive", "super dive", "super daiv", "superdaiv",
 ];
 
 const TRAILERS: &[&str] = &[
@@ -214,6 +214,24 @@ pub struct Opening {
     pub back: bool,
     /// Another request follows: "Abre YouTube y busca recetas".
     pub goes_on: bool,
+    /// "La puerta", "mis fotos": an ordinary noun rather than a brand, which takes "el" or nothing.
+    pub noun: bool,
+}
+
+/// How speech models write "abre" and "ve a" when they miss them. "Abre Finder" often comes back as
+/// "Ahora Finder" and "Ve a Finder" as "Vea Finder", with the name itself right.
+const MISHEARD_OPENINGS: &[&str] = &[
+    "ahora", "abra", "abran", "abren", "abri", "abrir", "abro", "abres", "habre", "habra", "abre a", "sobre", "are", "ara", "aure", "apre", "acre",
+    "vea", "bea", "be a", "ve", "ver", "ver a", "ven a", "ven", "vean", "vela", "via", "voy a", "vaya", "vaya a", "vete a", "veo", "beba", "bebe", "de a",
+];
+
+/// `raw` with a misheard first word put right. Only trust it when a known place follows.
+pub fn repair_opening(raw: &str) -> Option<String> {
+    let folded = fold(raw);
+    let text = words(&folded).join(" ");
+    let rest = MISHEARD_OPENINGS.iter().filter_map(|m| after(&text, m)).min_by_key(|rest| rest.len())?;
+    let rest = ["a ", "al "].iter().find_map(|p| rest.strip_prefix(p)).unwrap_or(rest);
+    (rest.split(' ').count() <= 5).then(|| format!("abre {rest}"))
 }
 
 pub fn opening(raw: &str) -> Option<Opening> {
@@ -225,13 +243,14 @@ pub fn opening(raw: &str) -> Option<Opening> {
         .or_else(|| [" y luego", " y despues", " y"].iter().find_map(|end| rest.strip_suffix(end)).map(|name| (name, "")))
         .map_or((rest, false), |(name, _)| (name, true));
     let mut name = name;
+    let noun = ["la ", "los ", "las ", "mi ", "mis ", "un ", "una ", "esa ", "ese ", "esta ", "este "].iter().any(|p| name.starts_with(p));
     for group in [
         &["la aplicacion ", "la app ", "la pagina de ", "la pagina ", "el sitio de ", "el sitio ", "la carpeta de ", "la carpeta ", "el programa "][..],
         &["el ", "la ", "los ", "las ", "mi ", "mis ", "de "][..],
     ] {
         name = group.iter().find_map(|p| name.strip_prefix(p)).unwrap_or(name);
     }
-    (!name.trim().is_empty()).then(|| Opening { name: name.trim().to_owned(), back, goes_on })
+    (!name.trim().is_empty()).then(|| Opening { name: name.trim().to_owned(), back, goes_on, noun })
 }
 
 /// Whether the sentence starts by asking for something to be done, so its first safe step can run
@@ -252,7 +271,7 @@ pub fn is_request(raw: &str) -> bool {
 /// or a known place needs no more words. A sentence that ends in a full stop probably doesn't either.
 pub fn silence_frames(heard: &str, mine: &[crate::shortcuts::Shortcut], limit: usize) -> usize {
     let known = command(heard).is_some()
-        || opening(heard).is_some_and(|o| !o.goes_on && crate::shortcuts::find(&o.name, mine).is_some());
+        || crate::shortcuts::spoken(heard, mine, &[]).is_some_and(|s| !s.goes_on);
     let ended = heard.trim_end().ends_with(['.', '!', '?']) && heard.split_whitespace().count() >= 4;
     let wanted = if known { 13 } else if ended { 17 } else { limit };
     wanted.min(limit)
@@ -434,7 +453,8 @@ mod tests {
 
     #[test]
     fn openings_name_the_destination_and_what_follows() {
-        let open = |name: &str, back, goes_on| Some(Opening { name: name.into(), back, goes_on });
+        let opening = |raw: &str| opening(raw).map(|o| Opening { noun: false, ..o });
+        let open = |name: &str, back, goes_on| Some(Opening { name: name.into(), back, goes_on, noun: false });
         assert_eq!(opening("Abre YouTube."), open("youtube", false, false));
         assert_eq!(opening("¿Me puedes abrir la calculadora, por favor?"), open("calculadora", false, false));
         assert_eq!(opening("Ábreme la página de Canva"), open("canva", false, false));
@@ -444,6 +464,8 @@ mod tests {
         assert_eq!(opening("Vuelve a Figma"), open("figma", true, false));
         assert_eq!(opening("Abre Notas y escribe una lista de compras"), open("notas", false, true));
         assert_eq!(opening("Cierra Safari"), None);
+        assert!(super::opening("Abre la puerta").unwrap().noun && !super::opening("Abre el Finder").unwrap().noun);
+        assert_eq!(repair_opening("Vea Final Cut.").as_deref(), Some("abre final cut"));
     }
 
     #[test]

@@ -56,7 +56,10 @@ pub(crate) fn build_models_pane(s: &CompanionState, k: &Kit, stack: bool) -> El 
         tabs = tabs.child(row().key("settings-page-places").role("button").label(buadive_core::es::tr("Shortcuts"))
             .px(if stack { 7. } else { 10. }).h(39.).center().hover(text_primary().alpha(0.045))
             .border_sides([0., 0., 2., 0.], if active { accent() } else { Color::TRANSPARENT })
-            .on_press(|s: &mut CompanionState| s.settings_page = PLACES_PAGE)
+            .on_press(|s: &mut CompanionState| {
+                s.settings_page = PLACES_PAGE;
+                s.load_learned();
+            })
             .child(text("Shortcuts").font(inter_style(if stack { 12.5 } else { 14. }, if active { 560. } else { 450. }))
                 .color(if active { accent() } else { text_muted() })));
     }

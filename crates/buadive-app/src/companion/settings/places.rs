@@ -1,8 +1,12 @@
 //! Apps, sites and folders that open at once when the user names them.
 use super::super::*;
-use buadive_core::shortcuts::{self, Shortcut};
+use buadive_core::{heard, shortcuts::{self, Shortcut}};
 
 impl CompanionState {
+    pub(super) fn load_learned(&mut self) {
+        self.learned = heard::known(&heard::path());
+    }
+
     fn save_places(&mut self) {
         self.commit_config(true);
         // The microphone uses the names to know when a sentence is complete.
@@ -112,7 +116,23 @@ pub(super) fn place_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
     let known = shortcuts::names(&[]).join("  ·  ");
     let included = section_card("Already included", rune::text(known).w_full().wrap()
         .font(inter_style(13., 430.).lh(21.)).color(text_muted()));
-    col().w_full().gap(16.).child(mine).child(included)
+    let learned = (!s.learned.is_empty()).then(|| {
+        let mut list = col().w_full().child(field_label("When a name is heard wrong and the assistant works it out twice, it opens at once from then on."));
+        for h in &s.learned {
+            let said = h.said.clone();
+            list = list.child(row().key(format!("heard-{said}")).w_full().py(7.).gap(12.).items_center()
+                .child(rune::text(format!("“{}”  →  {}", h.said, h.name)).font(inter_style(14., 460.).lh(19.)).color(text_primary()).truncate())
+                .child(el().grow(1.))
+                .child(Button::new("Forget").variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small)
+                    .on_press(move |s: &mut CompanionState| {
+                        heard::forget(&heard::path(), &said);
+                        s.learned.retain(|h| h.said != said);
+                        s.toast = Some("Forgotten.".into());
+                    }).build(k)));
+        }
+        section_card("What I learned from your voice", list)
+    });
+    col().w_full().gap(16.).child(mine).children(learned).child(included)
 }
 
 #[cfg(test)]

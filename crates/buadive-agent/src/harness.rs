@@ -8,6 +8,7 @@ use crate::task_record::{SendAuthVerdict, TaskRecord};
 use crate::verify::VerificationTracker;
 use anyhow::Result;
 use buadive_core::{
+    heard,
     diagnose_provider_error, diagnose_slow_turn, fnv1a_64, AppConfig, AttemptOutcome, AttemptSpan,
     CorrelationIds, FailureDiagnosis, ImageSourceKind, ImageTelemetry, RunTrace, SteerEvent,
     SteerSource, SteeringHub, TraceEvent, TraceEventKind, TraceStore, VerificationState,
@@ -302,6 +303,11 @@ impl AgentHarness {
 
     pub fn status(&self) -> LiveStatus {
         self.live_status.read().clone()
+    }
+
+    /// Names of the apps on this computer, for matching what was heard.
+    fn installed_names(&self) -> Vec<String> {
+        self.executor.apps.search(None, 400).into_iter().map(|app| app.name).collect()
     }
 
     pub fn set_status_text(&self, text: impl Into<String>) {
@@ -1468,7 +1474,8 @@ impl AgentHarness {
                             None
                         }
                     })
-                    .or_else(|| crate::local::shortcut(&input, &cfg.voice.shortcuts))
+                    .or_else(|| input.is_final.then(|| crate::local::shortcut(&input,
+                        &heard::with(&cfg.voice.shortcuts, &heard::path()), &self.installed_names())).flatten())
                     .or_else(|| crate::local::early_launch(&input, Some(&self.executor.apps)))
                     .or_else(|| {
                         crate::local::point_out(&input.text, last_snap.as_ref()?)
@@ -2526,7 +2533,7 @@ impl AgentHarness {
                 turn_prompt.push_str("Emit steps first. Send each directional hotkey as a complete object immediately, with one key per step. No introductory text.\n");
             }
             if spoken && input.is_final && round == 1 && cfg.voice.cohere_spanish {
-                turn_prompt.push_str(&spanish_speech_hint(&cfg.voice.shortcuts));
+                turn_prompt.push_str(&spanish_speech_hint(&cfg.voice.shortcuts, &self.installed_names()));
             } else if round == 1 && buadive_core::edition::PERSONAL {
                 turn_prompt.push_str("Write every message to the user in Latin American Spanish, with \"tú\" and never \"vos\".\n");
             }
@@ -5687,6 +5694,14 @@ impl AgentHarness {
             m.verification_state = verification_state;
         });
         self.traces.finish_run(&run_id, final_success, &final_summary);
+        if final_success && !silent && cfg.voice.cohere_spanish && input.source == buadive_core::SteerSource::VoiceFinal
+            && let Some(run) = self.traces.get_run(&run_id)
+        {
+            let actions: Vec<_> = run.events.iter().filter_map(|e| Some((e.tool_name.clone()?, e.tool_args.clone()?))).collect();
+            if let Some(lesson) = heard::lesson(&input.text, &actions, &cfg.voice.shortcuts, &self.installed_names()) {
+                heard::remember(&heard::path(), lesson);
+            }
+        }
         {
             let mut st = self.live_status.write();
             st.running = false;
@@ -7096,11 +7111,13 @@ fn provider_limit(raw: &str, provider: &str) -> Option<String> {
 
 /// Speech recognition mishears names and drops words. The model knows the screen, so it can tell what
 /// was meant better than any fixed correction.
-fn spanish_speech_hint(mine: &[buadive_core::shortcuts::Shortcut]) -> String {
-    let names = buadive_core::shortcuts::names(mine);
+fn spanish_speech_hint(mine: &[buadive_core::shortcuts::Shortcut], installed: &[String]) -> String {
+    let mut names = buadive_core::shortcuts::names(mine);
+    names.truncate(80);
+    names.extend(installed.iter().filter(|app| !names.contains(app)).take(80).cloned().collect::<Vec<_>>());
     format!(
-        "[SPANISH SPEECH] The request was transcribed from spoken Latin American Spanish and may contain misheard words. Work out what was meant from the screen and from the names this user says often: {}. Act on the most likely meaning when it is easy to undo. Ask in one short question when it isn't, or when the words make no sense. Write every message to the user in Latin American Spanish, with \"tú\" and never \"vos\". Type and search for names with their correct spelling.\n",
-        names.iter().take(60).cloned().collect::<Vec<_>>().join(", ")
+        "[SPANISH SPEECH] The request was transcribed from spoken Latin American Spanish and may contain misheard words. The first word is often wrong: \"ahora\", \"vea\" or \"bea\" before a name usually means \"abre\" or \"ve a\". Names of apps are often written as Spanish words that sound alike. Work out what was meant from the screen and from the places and apps this user has: {}. Act on the most likely meaning when it is easy to undo. Ask in one short question when it isn't, or when the words make no sense. Write every message to the user in Latin American Spanish, with \"tú\" and never \"vos\". Type and search for names with their correct spelling.\n",
+        names.join(", ")
     )
 }
 

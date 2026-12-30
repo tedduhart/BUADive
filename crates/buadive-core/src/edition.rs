@@ -3,16 +3,16 @@
 
 pub const PERSONAL: bool = cfg!(feature = "personal");
 
-pub const APP_NAME: &str = if PERSONAL { "Ted's Voice Control" } else { "BUA Dive" };
+pub const APP_NAME: &str = if PERSONAL { "Ted's SuperDive" } else { "BUA Dive" };
 
 /// Matches `CFBundleIdentifier`, which `scripts/package-mac.sh` writes.
-pub const BUNDLE_ID: &str = if PERSONAL { "com.tedduhart.voicecontrol" } else { "com.buadive.app" };
+pub const BUNDLE_ID: &str = if PERSONAL { "com.tedduhart.superdive" } else { "com.buadive.app" };
 
-/// Whether `name` is this app, however it is written: "BUA Dive.app", "Ted’s voice control".
+/// Whether `name` is this app, however it is written: "BUA Dive.app", "Ted’s SuperDive".
 pub fn is_own_name(name: &str) -> bool {
     let compact = |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
     let name = compact(name.trim().trim_end_matches(".app").trim_end_matches(".exe"));
-    matches!(name.as_str(), "buadive" | "buadivecomputer") || (PERSONAL && (name == compact(APP_NAME) || name == "voicecontrol"))
+    matches!(name.as_str(), "buadive" | "buadivecomputer") || (PERSONAL && (name == compact(APP_NAME) || name == "superdive"))
 }
 
 #[test]

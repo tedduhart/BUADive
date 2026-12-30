@@ -137,7 +137,7 @@ fn shade(dark: u32, light: u32) -> Color { Color::srgb(if PERSONAL { light } els
 /// Amber that stays readable on the window's background.
 fn notice_color() -> Color { shade(0xFBBF24, 0x9A6700) }
 /// A switch that is on.
-fn switch_on() -> Color { shade(0x96969E, 0xF2542D) }
+fn switch_on() -> Color { shade(0x96969E, 0x1C86E0) }
 
 // Companion palette. The overlay owns its own colours and text metrics.
 fn bg_void() -> Color { shade(0x000000, 0xFFFFFF) }
@@ -256,6 +256,8 @@ pub struct CompanionState {
     custom_test_edit: TextEdit,
     model_edit: TextEdit,
     hotkey_edit: TextEdit,
+    /// Names learned from the user's voice, read when their page opens.
+    learned: Vec<buadive_core::heard::Heard>,
     place_name: TextEdit,
     place_target: TextEdit,
     openai_key_edit: TextEdit,
@@ -341,6 +343,7 @@ impl CompanionState {
             custom_test_edit: TextEdit::new("Open Calculator and compute 57 * 8"),
             model_edit: TextEdit::new(&cfg.model),
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
+            learned: Vec::new(),
             place_name: TextEdit::new(""),
             place_target: TextEdit::new(""),
             openai_key_edit: TextEdit::new(&cfg.api().openai_api_key),
@@ -494,6 +497,7 @@ impl CompanionState {
             custom_test_edit: TextEdit::new("Open Calculator and compute 57 * 8"),
             model_edit: TextEdit::new(&cfg.model),
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
+            learned: Vec::new(),
             place_name: TextEdit::new(""),
             place_target: TextEdit::new(""),
             openai_key_edit: TextEdit::new(""),
@@ -2031,6 +2035,7 @@ pub fn render_headless_snap(out_path: &str, tab: ActiveTab, screen: &str) -> any
         "places" => {
             state.tab = ActiveTab::Models;
             state.settings_page = settings::model::PLACES_PAGE;
+            state.learned = vec![buadive_core::heard::Heard { said: "heian".into(), name: "HeyGen".into(), target: "https://app.heygen.com".into(), times: 2 }];
             state.cfg_snapshot.voice.shortcuts = ["Clientes, carpeta clientes | ~/Documents/Clientes", "Panel de ventas | ventas.example.com"]
                 .into_iter().filter_map(buadive_core::shortcuts::Shortcut::parse).collect();
         }

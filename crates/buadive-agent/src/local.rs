@@ -831,16 +831,16 @@ fn direct_folder_or_web_search(goal: &str, is_final: bool) -> Option<LocalLaunch
     None
 }
 
-/// "Abre YouTube" or "Vuelve a Figma", for a place in the user's list or a common one. Speech that
+/// "Abre YouTube" or "Vuelve a Figma", for a place in the user's list, a common one or an installed app. Speech that
 /// names no known place goes on to the other matchers and the model.
-pub fn shortcut(input: &buadive_core::SteerEvent, mine: &[buadive_core::shortcuts::Shortcut]) -> Option<LocalLaunch> {
-    use buadive_core::shortcuts::{find, Destination};
+pub fn shortcut(input: &buadive_core::SteerEvent, mine: &[buadive_core::shortcuts::Shortcut], installed: &[String]) -> Option<LocalLaunch> {
+    use buadive_core::shortcuts::{spoken, Destination};
     if !input.is_final || buadive_core::spanish::command(&input.text).is_some() {
         return None;
     }
-    let wanted = buadive_core::spanish::opening(&input.text)?;
-    let (name, place) = find(&wanted.name, mine)?;
-    let (tool, args) = match place {
+    let wanted = spoken(&input.text, mine, installed)?;
+    let name = wanted.name;
+    let (tool, args) = match wanted.place {
         Destination::Url(url) if wanted.back => ("switch_tab", json!({"target": name, "fallback_url": url})),
         Destination::Url(url) => ("open_url", json!({"url": url})),
         Destination::Path(path) => ("open_path", json!({"path": path})),

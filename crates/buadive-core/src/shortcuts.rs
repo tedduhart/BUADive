@@ -28,7 +28,7 @@ const COMMON: &[(&str, &[&str], &str)] = &[
     ("YouTube", &["yutub", "yutu", "yu tub", "you tube"], "https://www.youtube.com/"),
     ("Gmail", &["gemeil", "jimeil", "correo de google"], "https://mail.google.com/"),
     ("Google", &["gugul"], "https://www.google.com/"),
-    ("Google Drive", &["drive", "draiv"], "https://drive.google.com/"),
+    ("Google Drive", &["drive", "draiv", "drai", "drei"], "https://drive.google.com/"),
     ("Google Docs", &["docs"], "https://docs.google.com/"),
     ("Google Sheets", &["hojas de calculo de google", "sheets"], "https://sheets.google.com/"),
     ("Google Slides", &["presentaciones de google"], "https://slides.google.com/"),
@@ -46,7 +46,7 @@ const COMMON: &[(&str, &[&str], &str)] = &[
     ("GitHub", &["git hub", "guitjab"], "https://github.com/"),
     ("Canva", &["canvas"], "https://www.canva.com/"),
     ("Figma", &[], "https://www.figma.com/"),
-    ("Notion", &["nocion"], "https://www.notion.so/"),
+    ("Notion", &["nocion", "nouchon"], "https://www.notion.so/"),
     ("Calculadora", &["calculator"], "Calculator"),
     ("Notas", &["las notas"], "Notes"),
     ("Calendario", &["agenda"], "Calendar"),
@@ -55,6 +55,10 @@ const COMMON: &[(&str, &[&str], &str)] = &[
     ("Fotos", &[], "Photos"),
     ("Recordatorios", &[], "Reminders"),
     ("Mapas", &[], "Maps"),
+    ("Contactos", &[], "Contacts"),
+    ("Vista previa", &["preview"], "Preview"),
+    ("Notas de voz", &["grabadora"], "Voice Memos"),
+    ("Monitor de actividad", &[], "Activity Monitor"),
     ("Spotify", &["espotifai", "espotify", "spotifai"], "Spotify"),
     ("Safari", &[], "Safari"),
     ("Chrome", &["google chrome", "crom"], "Google Chrome"),
@@ -64,6 +68,10 @@ const COMMON: &[(&str, &[&str], &str)] = &[
     ("Documentos", &[], "Documents"),
     ("Escritorio", &[], "Desktop"),
 ];
+
+/// Common places whose name is an everyday word.
+const ORDINARY: &[&str] = &["Calculadora", "Notas", "Calendario", "Correo", "Mensajes", "Fotos", "Recordatorios", "Mapas",
+    "Contactos", "Ajustes", "Descargas", "Documentos", "Escritorio"];
 
 const FOLDERS: &[&str] = &["downloads", "documents", "desktop", "pictures", "movies"];
 
@@ -105,7 +113,7 @@ fn sound(name: &str) -> String {
     let folded = spanish::fold(name);
     let mut text: String = folded.chars().filter(|c| c.is_alphanumeric()).collect();
     for (from, to) in [
-        ("you", "yu"), ("ph", "f"), ("sh", "s"), ("ch", "x"), ("qu", "k"), ("ck", "k"), ("ce", "se"), ("ci", "si"),
+        ("x", "ks"), ("you", "yu"), ("ph", "f"), ("sh", "s"), ("ch", "x"), ("qu", "k"), ("ck", "k"), ("ce", "se"), ("ci", "si"),
         ("ge", "je"), ("gi", "ji"), ("ll", "y"), ("oo", "u"), ("ee", "i"), ("w", "gu"), ("v", "b"), ("z", "s"), ("c", "k"), ("h", ""),
     ] {
         text = text.replace(from, to);
@@ -147,21 +155,66 @@ fn slips(sound: &str) -> usize {
     }
 }
 
+/// The cost of hearing `a` as `b`, in halves: sounds that are easily confused cost half as much.
+fn confusion(a: &str, b: &str) -> usize {
+    const CLOSE: &[&str] = &["bpfm", "dtr", "gkj", "sxj", "mn", "lr", "iey", "aeo", "ou", "ug", "lnr", "xty"];
+    let cost = |x: char, y: char| if x == y { 0 } else if CLOSE.iter().any(|c| c.contains(x) && c.contains(y)) { 1 } else { 2 };
+    let skip = |c: char| if "aeiou".contains(c) { 1 } else { 2 };
+    let b: Vec<char> = b.chars().collect();
+    let mut row = vec![0];
+    for c in &b { row.push(row[row.len() - 1] + skip(*c)); }
+    for x in a.chars() {
+        let mut last = row[0];
+        row[0] += skip(x);
+        for (j, y) in b.iter().enumerate() {
+            let swap = last + cost(x, *y);
+            last = row[j + 1];
+            row[j + 1] = swap.min(last + skip(x)).min(row[j] + skip(*y));
+        }
+    }
+    row[b.len()]
+}
+
+/// What people call "Adobe Photoshop 2026", "Microsoft Teams" or "Final Cut Pro".
+fn short(name: &str) -> Option<&str> {
+    let mut out = ["Microsoft ", "Adobe ", "Google ", "Apple "].iter().find_map(|maker| name.strip_prefix(maker)).unwrap_or(name);
+    out = out.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ' || c == '.');
+    for end in [" Pro", " CC", " Classic", " Desktop", " (Beta)"] {
+        out = out.strip_suffix(end).unwrap_or(out);
+    }
+    (out.len() >= 3 && out != name).then_some(out)
+}
+
+/// Whether hearing `heard` means one of the things that the folder or app `place` holds:
+/// "Abre el documento" is one document, not the Documents folder.
+fn is_one_of(heard: &str, place: &str) -> bool {
+    place.strip_suffix('s').is_some_and(|one| one == heard && one.ends_with(['a', 'e', 'o']))
+}
+
+/// Every place: the user's own, the common ones, then the apps installed on this computer.
+fn places<'a>(mine: &'a [Shortcut], installed: &'a [String]) -> impl Iterator<Item = (&'a str, Vec<&'a str>, &'a str)> {
+    mine.iter().map(|s| (s.name.as_str(), s.aliases.iter().map(String::as_str).chain(short(&s.name)).collect(), s.target.as_str()))
+        .chain(COMMON.iter().map(|(name, aliases, target)| (*name, aliases.to_vec(), *target)))
+        .chain(installed.iter().map(|app| (app.as_str(), short(app).into_iter().collect(), app.as_str())))
+}
+
 /// The place that `said` names, with its own spelling, or `None` when nothing or two places sound alike.
 pub fn find(said: &str, mine: &[Shortcut]) -> Option<(String, Destination)> {
+    find_in(said, mine, &[])
+}
+
+fn find_in(said: &str, mine: &[Shortcut], installed: &[String]) -> Option<(String, Destination)> {
     let heard = sound(said);
     if heard.is_empty() {
         return None;
     }
-    let own = mine.iter().map(|s| (s.name.as_str(), s.aliases.iter().map(String::as_str).collect::<Vec<_>>(), s.target.as_str()));
-    let common = COMMON.iter().map(|(name, aliases, target)| (*name, aliases.to_vec(), *target));
     let mut best: Option<(usize, &str, &str)> = None;
     let mut tied = false;
-    for (name, aliases, target) in own.chain(common) {
+    for (name, aliases, target) in places(mine, installed) {
         let Some(off) = std::iter::once(name).chain(aliases).map(sound)
             .filter_map(|s| {
                 let off = distance(&heard, &s);
-                (off <= slips(&s).min(slips(&heard))).then_some(off)
+                (off <= slips(&s).min(slips(&heard)) && !is_one_of(&heard, &s)).then_some(off)
             }).min()
         else {
             continue;
@@ -177,6 +230,79 @@ pub fn find(said: &str, mine: &[Shortcut]) -> Option<(String, Destination)> {
         }
     }
     best.filter(|_| !tied).map(|(_, name, target)| (name.to_owned(), destination(target)))
+}
+
+/// The place that sounds most like `said`, when it is close enough and clearly closer than the rest.
+fn nearest(said: &str, mine: &[Shortcut], installed: &[String]) -> Option<(String, Destination)> {
+    let heard = sound(said);
+    let size = heard.chars().count();
+    if size < 4 || said.split(' ').count() > 4 {
+        return None;
+    }
+    // Percent of the name that would have to be misheard.
+    let mut all: Vec<(usize, &str, &str)> = places(mine, installed).filter_map(|(name, aliases, target)| {
+        std::iter::once(name).chain(aliases).map(|n| {
+            let s = sound(n);
+            if is_one_of(&heard, &s) { 100 } else { confusion(&heard, &s) * 50 / size.max(s.chars().count()).max(1) }
+        }).min().map(|off| (off, name, target))
+    }).collect();
+    all.sort_by_key(|p| p.0);
+    let &(off, name, target) = all.first()?;
+    let next = all.iter().find(|p| p.2 != target && !p.1.eq_ignore_ascii_case(name)).map_or(100, |p| p.0);
+    (off <= NEAR && next >= off + APART).then(|| (name.to_owned(), destination(target)))
+}
+
+/// Strict on purpose. Out of 1,000 everyday sentences only requests such as "Abre el correo" open something.
+const NEAR: usize = 20;
+const APART: usize = 6;
+
+/// A place asked for out loud.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spoken {
+    pub name: String,
+    pub place: Destination,
+    pub back: bool,
+    pub goes_on: bool,
+}
+
+/// The place that a spoken sentence asks to open, allowing for one part of it being misheard: the
+/// verb when the name is clear ("Ahora Finder"), or the name when the verb is ("Abre el fikma").
+pub fn spoken(raw: &str, mine: &[Shortcut], installed: &[String]) -> Option<Spoken> {
+    let found = |o: spanish::Opening, (name, place): (String, Destination)| Spoken { name, place, back: o.back, goes_on: o.goes_on };
+    if let Some(o) = spanish::opening(raw) {
+        if let Some(hit) = find_in(&o.name, mine, installed) {
+            // "Abre la firma" is about a signature. A brand after "la" has to match exactly.
+            let exact = std::iter::once(hit.0.as_str()).chain(short(&hit.0)).any(|n| sound(n) == sound(&o.name));
+            let expected = !o.noun || exact || ORDINARY.contains(&hit.0.as_str()) || mine.iter().any(|m| m.name == hit.0);
+            return expected.then(|| found(o, hit));
+        }
+        if o.noun || o.goes_on {
+            return None;
+        }
+        return nearest(&o.name, mine, installed).map(|hit| found(o, hit));
+    }
+    let repaired = spanish::repair_opening(raw)?;
+    let o = spanish::opening(&repaired).filter(|o| !o.goes_on)?;
+    let hit = find_in(&o.name, mine, installed)?;
+    // "Ahora el calendario" is something people say. "Ahora descargas" and "Ahora el Finder" aren't.
+    if (o.noun || repaired.starts_with("abre el ")) && ORDINARY.contains(&hit.0.as_str()) {
+        return None;
+    }
+    Some(found(o, hit))
+}
+
+/// The known place at this address or path. A page inside a site is not the site.
+pub(crate) fn holding(place: &Destination, mine: &[Shortcut]) -> Option<(String, Destination)> {
+    let plain = |d: &Destination| match d {
+        Destination::Url(u) => {
+            let u = u.trim_end_matches('/').to_ascii_lowercase();
+            let u = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://")).unwrap_or(&u);
+            u.strip_prefix("www.").unwrap_or(u).to_owned()
+        }
+        Destination::Path(p) | Destination::App(p) => p.trim_end_matches('/').to_ascii_lowercase(),
+    };
+    places(mine, &[]).map(|(name, _, target)| (name.to_owned(), destination(target)))
+        .find(|(_, d)| std::mem::discriminant(d) == std::mem::discriminant(place) && plain(d) == plain(place))
 }
 
 /// Names for the model, so it can recognize them in a misheard sentence. The user's own come first.
@@ -212,6 +338,26 @@ mod tests {
     fn other_words_are_not_forced_into_a_brand() {
         for said in ["", "el correo de maria", "contrato", "nota de credito", "la puerta", "mesa", "reunion", "presupuesto"] {
             assert_eq!(find(said, &mine()), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn one_misheard_part_is_enough_to_understand_the_rest() {
+        let installed: Vec<String> = ["Microsoft Teams", "Final Cut Pro", "Adobe Photoshop 2026", "Google Chrome", "Slack"].map(String::from).into();
+        let open = |said: &str| spoken(said, &mine(), &installed).map(|s| s.name);
+        for (said, name) in [
+            ("Ahora Finder.", "Finder"), ("Vea Finder", "Finder"), ("Bea Finder", "Finder"), ("Ver Finder", "Finder"), ("Be a finder.", "Finder"),
+            ("Abra el Finder", "Finder"), ("Ahora el Instagram.", "Instagram"), ("Vea Safari.", "Safari"), ("Ahora descargas.", "Descargas"),
+            ("Abre Teams", "Microsoft Teams"), ("Vea Final Cut.", "Final Cut Pro"), ("Abre Fotochop", "Adobe Photoshop 2026"),
+            ("Abre Kanva", "Canva"), ("Abre el eslac", "Slack"), ("Abre Chrome", "Chrome"),
+        ] {
+            assert_eq!(open(said).as_deref(), Some(name), "{said}");
+        }
+        for said in [
+            "Ahora voy", "Ahora el calendario", "Ver la puerta", "Vea usted", "Abre la ventana", "Abre el documento", "Abre el mensaje", "Abre el banner",
+            "Abre el candado", "Abre el informe", "Ahora Finder no funciona", "Me gusta Instagram", "Estoy usando Teams", "Abre la firma", "",
+        ] {
+            assert_eq!(open(said), None, "{said}");
         }
     }
 

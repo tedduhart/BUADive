@@ -11,6 +11,7 @@ pub mod arabic;
 pub mod french;
 pub mod romanian;
 pub mod russian;
+pub mod heard;
 pub mod shortcuts;
 pub mod spanish;
 pub mod steer;

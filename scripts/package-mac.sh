@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build BUA Dive.app, the zip used by the updater and a disk image.
-# EDITION=personal builds Ted's Voice Control instead: Spanish, light window, no self-update.
+# EDITION=personal builds Ted's SuperDive instead: Spanish, light window, no self-update.
 # SIGN_IDENTITY="Developer ID Application: …" signs for distribution. NOTARY_PROFILE names a
 # `notarytool store-credentials` profile. Without them the app is signed for this Mac only.
 set -eu
@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 [ "$(uname -m)" = arm64 ] || { echo "Build on an Apple Silicon Mac" >&2; exit 1; }
 
 if [ "${EDITION:-}" = personal ]; then
-    name="Ted's Voice Control" id=com.tedduhart.voicecontrol file=Teds-Voice-Control logo=assets/personal/logo.png features="--features personal"
+    name="Ted's SuperDive" id=com.tedduhart.superdive file=Teds-SuperDive logo=assets/personal/logo.png features="--features personal"
     microphone="Escucha tus órdenes. Tu voz se procesa en esta Mac."
 else
     name="BUA Dive" id=com.buadive.app file=BUA-Dive-macOS-arm64 logo=assets/logo.png features=
