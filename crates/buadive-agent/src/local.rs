@@ -169,13 +169,7 @@ fn known_desktop_app(name: &str) -> Option<&'static str> {
 }
 
 fn is_self_app_alias(name: &str) -> bool {
-    let compact: String = name
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect();
-    matches!(compact.as_str(), "buadive" | "buadiveexe" | "buadivecomputer")
+    buadive_core::edition::is_own_name(name)
 }
 
 /// Instant target-return / tab-switch resolver for `"go back to whatsapp"`, `"return to youtube"`,

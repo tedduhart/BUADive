@@ -48,7 +48,7 @@ impl Layout {
                     .truncate(),
             );
             if self.height > 275. {
-                let shortcut = &s.cfg_snapshot.hotkeys.toggle_notch;
+                let shortcut = &shortcut_label(&s.cfg_snapshot.hotkeys.toggle_notch);
                 let tip = if s.voice_ui.listening {
                     "Speak naturally or type below".to_owned()
                 } else if s.voice_ui.monitoring && s.cfg_snapshot.voice.wake_on_hey_dive {

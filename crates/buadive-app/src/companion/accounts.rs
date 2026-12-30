@@ -247,9 +247,9 @@ pub(super) fn panel(s: &CompanionState, k: &Kit) -> El {
                         col().grow(1.).min_w(130.).child(
                             TextInput::new(&s.account_name)
                                 .width(None)
-                                .placeholder("Account name")
+                                .placeholder(buadive_core::es::tr("Account name"))
                                 .on_edit(|s: &mut CompanionState| &mut s.account_name)
-                                .label("Account name")
+                                .label(buadive_core::es::tr("Account name"))
                                 .build(k),
                         ),
                     )

@@ -165,7 +165,7 @@ Pick **Cohere Transcribe 2 Nano** or **Romanian + 24 European** under **Speech r
 
 ### Use it with Spanish apps
 
-Buttons such as “Enviar”, “Eliminar”, “Pagar” and “Finalizar compra” ask for confirmation, and so does Enter in a box such as “Escribe un mensaje”. To talk to it, select **Cohere Transcribe 2 Nano** in **Settings → Voice** and turn on **Spanish speech (Español)**, or short phrases may be transcribed in another language. In a noisy room pick **Cohere Transcribe 2 (14 languages, most accurate)** instead (1.3 GB). It runs on the GPU of a Mac and needs about 2 GB of memory. If it acts on words you didn't say, turn on **Wait until I finish speaking**. There are no local Spanish voice commands yet, so press **Esc** to stop a task. The provider receives your original words.
+Buttons such as “Enviar”, “Eliminar”, “Pagar” and “Finalizar compra” ask for confirmation, and so does Enter in a box such as “Escribe un mensaje”. To talk to it, select **Cohere Transcribe 2 Nano** in **Settings → Voice** and turn on **Spanish speech (Español)**, or short phrases may be transcribed in another language. In a noisy room pick **Cohere Transcribe 2 (14 languages, most accurate)** instead (1.3 GB). It runs on the GPU of a Mac and needs about 2 GB of memory. If it acts on words you didn't say, turn on **Wait until I finish speaking**. Say **“Detente”** or press **Esc** to stop a task. Short commands such as “Sube el volumen”, “Cierra la pestaña” and “Abre YouTube” run at once without the model. The provider receives your original words.
 
 ### Speak Arabic
 
@@ -209,6 +209,18 @@ See the [Linux setup and desktop compatibility guide](docs/linux.md) for runtime
 - The agent cursor is a visual overlay. UI Automation can activate controls directly. Native clicks, scrolling, drawing and dragging can temporarily move the Windows pointer. Keyboard shortcuts and fallback typing use desktop focus. Avoid competing input during a gesture.
 - Open **Settings → Updates** to check manually. BUA Dive checks public GitHub releases at launch and every six hours. It stages newer stable installers with a matching GitHub SHA-256 digest. Installed builds apply them on normal exit or when you choose **Install and restart**. Portable builds only install on explicit restart. Updates do not change your settings or voice files.
 - To remove the app, exit it and delete the per-user installation folder and Start menu shortcut. Your settings in `%APPDATA%\BUADive-Computer` and optional local speech files are separate.
+
+## Ted's Voice Control
+
+This fork adds a personal edition with its own name and icon, a Spanish interface, a light window and only the settings in use. The notch stays black. Build it on a Mac with:
+
+```sh
+EDITION=personal ./scripts/package-mac.sh
+```
+
+It is a separate app from BUA Dive and does not update itself. It keeps the same settings and speech models. **Mis accesos** in its settings lists the apps, sites and folders that open at once when you say “Abre …”, one per line as `Nombre, otro nombre | destino`. The list stays in the local configuration file. Without `EDITION` the script builds BUA Dive.
+
+BUA Dive is made by [Ali Sharjeel](https://github.com/AliSharjeell/BUADive) and shared under the MIT license.
 
 ## Workspace Crates
 

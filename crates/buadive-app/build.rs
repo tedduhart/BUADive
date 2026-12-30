@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 fn main() {
-    let source = "../../assets/logo.png";
+    let personal = std::env::var_os("CARGO_FEATURE_PERSONAL").is_some();
+    let source = if personal { "../../assets/personal/logo.png" } else { "../../assets/logo.png" };
     println!("cargo:rerun-if-changed={source}");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let logo = image::open(source).unwrap().thumbnail(256, 256).into_rgba8();

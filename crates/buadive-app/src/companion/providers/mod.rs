@@ -99,7 +99,7 @@ pub(super) fn build_byok_config_section(s: &CompanionState, k: &Kit, stack: bool
             .placeholder(spec.url_placeholder)
             .on_edit(move |s: &mut CompanionState| url_edit_mut(s))
             .on_blur(|s: &mut CompanionState, _| s.commit_config(true))
-            .label("Custom endpoint")
+            .label(buadive_core::es::tr("Custom endpoint"))
             .build(k)
     };
 

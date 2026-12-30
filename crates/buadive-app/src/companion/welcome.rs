@@ -22,6 +22,7 @@ pub(super) fn speech_options(s: &CompanionState, k: &Kit, id: &'static str, comp
         choices = choices.justify_center();
     }
     for model in SpeechModel::PRIMARY {
+        if PERSONAL && !model.is_cohere() && model != SpeechModel::ParakeetUltra { continue; }
         let skin = if model == s.speech_model { ButtonVariant::Contrast } else { ButtonVariant::Neutral };
         choices = choices.child(Button::new(speech_label(model)).help(speech_help(model))
             .control_size(ControlSize::Regular).variant(skin)
@@ -50,15 +51,16 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
             let light = 1. - (1. - (t / 1.25).clamp(0., 1.)).powi(4);
             let write = ((t - 0.16) / 1.18).clamp(0., 1.);
             let fade = ((t - 0.84) / 0.52).clamp(0., 1.);
-            center = center.child(crate::art::light(content_width.min(600.), light))
-                .child(crate::art::signature(write))
-                .child(text("BUA Dive").font(inter_style(if small { 42. } else { 54. }, 610.).lh(62.)).color(text_primary()).opacity(fade))
+            center = if PERSONAL { center.child(logo(150.).opacity(light)) } else {
+                center.child(crate::art::light(content_width.min(600.), light)).child(crate::art::signature(write))
+            };
+            center = center.child(rune::text(APP_NAME).font(inter_style(if small { 42. } else { 54. }, 610.).lh(62.)).color(text_primary()).opacity(fade))
                 .child(note("Speak or type a task. You can step in at any time.").opacity(fade))
                 .child(el().h(16.))
                 .child(next("Get started", "intro-go", 1));
         }
         1 => {
-            center = center.child(crate::art::light(content_width.min(470.), 1.))
+            center = center.child(if PERSONAL { logo(96.) } else { crate::art::light(content_width.min(470.), 1.) })
                 .child(heading("Set up voice input"))
                 .child(note("Choose a language for local transcription. You can also continue with text."))
                 .child(note("Your chosen model receives commands and screen context."))
@@ -73,12 +75,12 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
         }
         _ => {
             let mut choices = if small { col() } else { row() }.gap(10.).items_center();
-            for provider in s.providers.iter().filter(|p| matches!(p.kind, ProviderKind::Antigravity | ProviderKind::Codex)) {
+            for provider in s.providers.iter().filter(|p| offered_on_welcome(&p.kind)) {
                 choices = choices.child(providers::provider_button(s, provider, k, "welcome"));
             }
             let selected = s.providers.iter().find(|p| p.kind == s.cfg_snapshot.provider && p.installed);
             center = center.child(logo(84.)).child(heading("You’re in control."))
-                .child(note(&format!("{} toggles the microphone. {} ends the task.", s.cfg_snapshot.hotkeys.toggle_notch,
+                .child(note(&format!("{} toggles the microphone. {} ends the task.", shortcut_label(&s.cfg_snapshot.hotkeys.toggle_notch),
                     if s.cfg_snapshot.hide_notch { "Esc" } else { "Stop on the notch" })))
                 .child(note("Try saying “Open YouTube” or type a task."))
                 .child(el().h(12.))
@@ -118,9 +120,13 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
         .child(center).child(dots)
 }
 
+fn offered_on_welcome(kind: &ProviderKind) -> bool {
+    matches!(kind, ProviderKind::Codex) || *kind == if PERSONAL { ProviderKind::Claude } else { ProviderKind::Antigravity }
+}
+
 /// Explains the provider buttons on the welcome screen.
 pub(super) fn welcome_note(providers: &[ProviderStatus]) -> String {
-    let offered = || providers.iter().filter(|p| matches!(p.kind, ProviderKind::Antigravity | ProviderKind::Codex));
+    let offered = || providers.iter().filter(|p| offered_on_welcome(&p.kind));
     let updates: Vec<_> = offered()
         .filter_map(|p| Some(p.needs_update()?.message(p.kind.short_name())))
         .collect();

@@ -11,11 +11,11 @@ pub(super) fn composer(s: &CompanionState, k: &Kit, stack: bool) -> El {
     let input = TextInput::new(&s.goal_edit)
         .width(None)
         .height(38.).plain().text_style(inter_style(15., 440.).lh(22.))
-        .placeholder(if s.live_status.running { "Add a correction…" } else { "Describe a task…" })
+        .placeholder(buadive_core::es::tr(if s.live_status.running { "Add a correction…" } else { "Describe a task…" }))
         .on_edit(|s: &mut CompanionState| &mut s.goal_edit)
         .on_change(|s: &mut CompanionState, _| s.handle_goal_changed())
         .on_submit(|s: &mut CompanionState, _| s.submit_goal())
-        .label("Command prompt")
+        .label(buadive_core::es::tr("Command prompt"))
         .build(k);
 
     let action = if s.live_status.running { "Send" } else { "Run" };
@@ -108,7 +108,7 @@ pub(super) fn composer(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 .child(
                     text(badge.to_string())
                         .font(inter_style(11.5, 650.))
-                        .color(Color::srgb(0xFBBF24)),
+                        .color(notice_color()),
                 )
                 .child(
                     text(net_msg.clone())
@@ -203,11 +203,11 @@ pub(super) fn build_timeline_pane(s: &CompanionState, k: &Kit, stack: bool) -> E
     let actions = row().gap(5.).items_center().flex_wrap()
         .child(Button::new(if s.details {"Summary"} else {"Details"})
             .variant(ButtonVariant::Neutral).on_press(|s: &mut CompanionState| s.details = !s.details).build(k).key("details"))
-        .child(Button::new("Copy run").help("Copy run as Markdown").icon(&ICON_COPY).variant(ButtonVariant::GhostMuted)
+        .child(Button::new("Copy run").help(buadive_core::es::tr("Copy run as Markdown")).icon(&ICON_COPY).variant(ButtonVariant::GhostMuted)
             .on_press(move |s: &mut CompanionState| {
                 if let Some(r) = s.runs.iter().find(|r| r.run_id == run_id) { s.copy_text(&r.to_markdown(), "Markdown"); }
             }).build(k).key("copy-md"))
-        .child(Button::new("Copy data").help("Copy run as JSON").variant(ButtonVariant::GhostMuted)
+        .child(Button::new("Copy data").help(buadive_core::es::tr("Copy run as JSON")).variant(ButtonVariant::GhostMuted)
             .on_press(move |s: &mut CompanionState| {
                 if let Some(r) = s.runs.iter().find(|r| r.run_id == json_id) { s.copy_text(&r.to_json_pretty(), "run data"); }
             }).build(k).key("copy-json"));

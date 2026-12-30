@@ -472,6 +472,23 @@ mod tests {
     }
 
     #[test]
+    fn an_instant_command_that_opens_a_terminal_still_asks() {
+        // The harness hands a local launch to the planner when this returns a label.
+        let desktop = snap("Desktop", vec![]);
+        let mine: Vec<_> = buadive_core::shortcuts::Shortcut::parse("Consola | Terminal").into_iter().collect();
+        for text in ["Open Terminal", "Abre la consola"] {
+            let input = buadive_core::SteerEvent::voice_final(text, 2);
+            let launch = crate::local::shortcut(&input, &mine).or_else(|| crate::local::early_launch(&input, None)).unwrap();
+            assert!(ask(launch.tool, launch.args.clone(), &desktop).is_some(), "{text}: {launch:?}");
+        }
+        for (text, tool) in [("Abre YouTube", "open_url"), ("Abre espotifai", "open_app"), ("Vuelve a Figma", "switch_tab"), ("Abre descargas", "open_path")] {
+            let launch = crate::local::shortcut(&buadive_core::SteerEvent::voice_final(text, 2), &mine).unwrap();
+            assert_eq!(launch.tool, tool, "{text}");
+            assert_eq!(ask(launch.tool, launch.args, &desktop), None, "{text}");
+        }
+    }
+
+    #[test]
     fn enter_and_space_press_the_focused_button() {
         let mut button = node("e1", "btn", "Delete", 0);
         let resting = snap("Files", vec![button.clone()]);

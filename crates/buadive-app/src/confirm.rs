@@ -11,6 +11,9 @@
 //! - Also responds to mouse clicks (**Allow**, **Deny**, **Bypass all**) and keyboard
 //!   (`Y` = Allow, `N` / `Esc` = Deny)
 
+use buadive_core::edition::PERSONAL;
+#[cfg(target_os = "macos")]
+use buadive_core::edition::APP_NAME;
 use buadive_core::SteeringHub;
 use buadive_cursor::set_confirm_dialog_hwnd;
 use buadive_cursor::typography::{draw_text, inter, measure_text};
@@ -75,17 +78,19 @@ pub enum HitBtn {
 impl ConfirmRequest {
     #[allow(dead_code)]
     pub fn format_body(&self) -> String {
+        let (action, target) = if PERSONAL { ("¿Lo hago?", "En") } else { ("Action", "Target") };
         let mut s = format!(
-            "Action: {}\nTarget: {}",
-            self.action.trim(),
+            "{action}{} {}\n{target}: {}",
+            if PERSONAL { "" } else { ":" },
+            buadive_core::es::tr(self.action.trim()),
             if self.target.trim().is_empty() {
-                "Active window"
+                if PERSONAL { "la ventana activa" } else { "Active window" }
             } else {
                 self.target.trim()
             }
         );
         if !self.detail.trim().is_empty() {
-            s.push_str("\nDetails: ");
+            s.push_str(if PERSONAL { "\nDetalle: " } else { "\nDetails: " });
             s.push_str(self.detail.trim());
         }
         s
@@ -759,6 +764,12 @@ fn confirm_script(req: &ConfirmRequest) -> String {
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n");
+    if PERSONAL {
+        // Without a button that turns every later question off. Settings still has that switch.
+        return format!(
+            "button returned of (display dialog \"{body}\" with title \"{APP_NAME}\" buttons {{\"No\", \"Permitir\"}} default button \"No\" cancel button \"No\")"
+        );
+    }
     format!(
         "button returned of (display dialog \"{body}\" with title \"BUA Dive — Confirm\" buttons {{\"Bypass all\", \"Deny\", \"Allow\"}} default button \"Deny\" cancel button \"Deny\")"
     )
@@ -781,7 +792,7 @@ pub fn request_human_confirmation_live(
             let txt = String::from_utf8_lossy(&o.stdout);
             if txt.contains("Bypass") {
                 ConfirmOutcome::BypassAll
-            } else if txt.contains("Allow") {
+            } else if txt.contains("Allow") || txt.trim() == "Permitir" {
                 ConfirmOutcome::Approved
             } else {
                 ConfirmOutcome::Denied

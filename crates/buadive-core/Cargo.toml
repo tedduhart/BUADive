@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Ted's Voice Control: own name, Spanish interface, light window. See src/edition.rs.
+personal = []
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true

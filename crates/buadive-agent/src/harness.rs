@@ -2527,6 +2527,8 @@ impl AgentHarness {
             }
             if spoken && input.is_final && round == 1 && cfg.voice.cohere_spanish {
                 turn_prompt.push_str(&spanish_speech_hint(&cfg.voice.shortcuts));
+            } else if round == 1 && buadive_core::edition::PERSONAL {
+                turn_prompt.push_str("Write every message to the user in Latin American Spanish, with \"tú\" and never \"vos\".\n");
             }
             if let Some(packet) = handoff_packet.take() {
                 turn_prompt.push_str(&packet);

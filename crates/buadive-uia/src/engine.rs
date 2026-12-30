@@ -799,7 +799,9 @@ pub fn score_browser_tab_match(tab_title: &str, queries: &[String]) -> usize {
 }
 
 pub fn is_self_process(process_name: &str) -> bool {
-    matches!(process_name.trim().to_ascii_lowercase().as_str(), "buadive.exe" | "buadive" | "bua dive")
+    let name = process_name.trim();
+    matches!(name.to_ascii_lowercase().as_str(), "buadive.exe" | "buadive" | "bua dive")
+        || name.eq_ignore_ascii_case(buadive_core::edition::APP_NAME)
 }
 
 /// Returns true for any window belonging to BUA Dive itself (`buadive.exe`, companion window,
@@ -809,7 +811,7 @@ pub fn is_self_window(info: &WindowInfo) -> bool {
         return true;
     }
     let title_low = info.title.trim().to_ascii_lowercase();
-    matches!(
+    title_low == buadive_core::edition::APP_NAME.to_ascii_lowercase() || matches!(
         title_low.as_str(),
         "bua dive"
             | "buadive"

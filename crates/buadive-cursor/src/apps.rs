@@ -286,9 +286,7 @@ pub(crate) fn home() -> PathBuf {
 }
 
 fn is_self_app_name(name: &str) -> bool {
-    let low = name.trim().to_ascii_lowercase();
-    let compact: String = low.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    compact == "buadive" || compact == "buadiveexe" || compact == "buadivecomputer"
+    buadive_core::edition::is_own_name(name)
 }
 
 fn collect_files(

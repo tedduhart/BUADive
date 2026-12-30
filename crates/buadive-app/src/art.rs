@@ -11,11 +11,21 @@ fn pixels(canvas: Pixmap) -> Pixels {
     Pixels::from_rgba(canvas.width(), canvas.height(), rgba)
 }
 
+#[cfg(not(feature = "personal"))]
+const MARK: &[u8] = include_bytes!("../../../assets/cursor.png");
+#[cfg(feature = "personal")]
+const MARK: &[u8] = include_bytes!("../../../assets/personal/mark.png");
+/// The notch is black in every edition.
+#[cfg(not(feature = "personal"))]
+pub const MARK_ON_BLACK: &[u8] = MARK;
+#[cfg(feature = "personal")]
+pub const MARK_ON_BLACK: &[u8] = include_bytes!("../../../assets/personal/mark-on-black.png");
+
 /// Transparent mark, with the same aspect ratio as the source artwork.
 pub fn sidebar_mark(height: f32) -> El {
-    static MARK: OnceLock<(Pixels, f32)> = OnceLock::new();
-    let (mark, aspect) = MARK.get_or_init(|| {
-        let image = Pixmap::decode_png(include_bytes!("../../../assets/cursor.png"))
+    static IMAGE: OnceLock<(Pixels, f32)> = OnceLock::new();
+    let (mark, aspect) = IMAGE.get_or_init(|| {
+        let image = Pixmap::decode_png(MARK)
             .expect("bundled cursor artwork");
         let aspect = image.width() as f32 / image.height() as f32;
         (pixels(image), aspect)

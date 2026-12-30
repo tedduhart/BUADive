@@ -4,11 +4,14 @@ mod providers;
 mod settings;
 mod shell;
 mod timeline;
+mod ui;
 mod welcome;
+use ui::{text, Button};
 use buadive_agent::{
     run_sandbox_deterministic_tests, run_test_case, AgentHarness, LiveStatus, TestCaseResult,
     TestMode,
 };
+use buadive_core::edition::{APP_NAME, PERSONAL};
 use buadive_core::{
     AppConfig, NotchMode, ProviderKind, ReasoningEffort, RunTrace, SpeechModel,
     SteerEvent, SteeringHub, TraceEventKind,
@@ -23,11 +26,11 @@ use buadive_voice::{
 mod jev;
 use parking_lot::RwLock;
 use rune::{
-    col, el, icon, row, text, App, AppHandle, AppSpec, CloseResponse, Color, ColorScheme, Cx, El, Icon, Key,
+    col, el, icon, row, App, AppHandle, AppSpec, CloseResponse, Color, ColorScheme, Cx, El, Icon, Key,
     KeyEvent, ScrollSpec, TextEdit, TextStyle, Titlebar, Tx,
 };
 use rune_kit::{
-    Button, ButtonSkin, ButtonVariant, ControlSize, IconButton, Kit, SegmentedControl, Switch,
+    ButtonSkin, ButtonVariant, ControlSize, IconButton, Kit, SegmentedControl, Switch,
     Select, SelectAppearance, SelectOption, SelectState, TextInput,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,21 +132,28 @@ static ICON_EXTERNAL: Icon = Icon {
     body: r#"<path d="M9.5 3h3.5v3.5M13 3l-5.5 5.5M6.5 4.2H4a1.2 1.2 0 0 0-1.2 1.2V12A1.2 1.2 0 0 0 4 13.2h6.6a1.2 1.2 0 0 0 1.2-1.2V9.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// The personal edition has a light window. The notch stays black in both.
+fn shade(dark: u32, light: u32) -> Color { Color::srgb(if PERSONAL { light } else { dark }) }
+/// Amber that stays readable on the window's background.
+fn notice_color() -> Color { shade(0xFBBF24, 0x9A6700) }
+/// A switch that is on.
+fn switch_on() -> Color { shade(0x96969E, 0xF2542D) }
+
 // Companion palette. The overlay owns its own colours and text metrics.
-fn bg_void() -> Color { Color::srgb(0x000000) }
-fn bg_sidebar() -> Color { Color::srgb(0x050506) }
-fn bg_surface() -> Color { Color::srgb(0x09090B) }
-fn bg_elevated() -> Color { Color::srgb(0x111113) }
-fn bg_hover() -> Color { Color::srgb(0x1C1C1F) }
-fn bg_code() -> Color { Color::srgb(0x040405) }
-fn border_subtle() -> Color { Color::srgb(0x1D1D20) }
-fn border_strong() -> Color { Color::srgb(0x303034) }
-fn text_primary() -> Color { Color::srgb(0xF4F4F5) }
-fn text_muted() -> Color { Color::srgb(0xB8B8C0) }
-fn text_dim() -> Color { Color::srgb(0x94949D) }
-fn accent() -> Color { Color::srgb(0xE4E4E7) }
-fn success_color() -> Color { Color::srgb(0x81D7BC) }
-fn warning_color() -> Color { Color::srgb(0xF3AB9E) }
+fn bg_void() -> Color { shade(0x000000, 0xFFFFFF) }
+fn bg_sidebar() -> Color { shade(0x050506, 0xF6F4F1) }
+fn bg_surface() -> Color { shade(0x09090B, 0xFBFAF8) }
+fn bg_elevated() -> Color { shade(0x111113, 0xF3F1ED) }
+fn bg_hover() -> Color { shade(0x1C1C1F, 0xE9E6E0) }
+fn bg_code() -> Color { shade(0x040405, 0xF3F1ED) }
+fn border_subtle() -> Color { shade(0x1D1D20, 0xE8E4DE) }
+fn border_strong() -> Color { shade(0x303034, 0xD5D0C7) }
+fn text_primary() -> Color { shade(0xF4F4F5, 0x1B1D22) }
+fn text_muted() -> Color { shade(0xB8B8C0, 0x55585F) }
+fn text_dim() -> Color { shade(0x94949D, 0x6B6E75) }
+fn accent() -> Color { shade(0xE4E4E7, 0x1B1D22) }
+fn success_color() -> Color { shade(0x81D7BC, 0x18794E) }
+fn warning_color() -> Color { shade(0xF3AB9E, 0xC2381B) }
 
 fn run_color(success: Option<bool>) -> Color {
     match success {
@@ -206,6 +216,10 @@ impl AppDeps {
 /// shell in `QXcbClipboard::waitForClipboardEvent()` (KDE bug 446581). A single
 /// long-lived owner answers clipboard-manager requests immediately and keeps the
 /// copied text available after the click.
+fn read_clipboard() -> Result<String, arboard::Error> {
+    arboard::Clipboard::new()?.get_text()
+}
+
 fn write_clipboard(text: &str) -> Result<(), arboard::Error> {
     static CLIPBOARD: parking_lot::Mutex<Option<arboard::Clipboard>> = parking_lot::Mutex::new(None);
     let mut guard = CLIPBOARD.lock();
@@ -242,6 +256,8 @@ pub struct CompanionState {
     custom_test_edit: TextEdit,
     model_edit: TextEdit,
     hotkey_edit: TextEdit,
+    place_name: TextEdit,
+    place_target: TextEdit,
     openai_key_edit: TextEdit,
     openai_url_edit: TextEdit,
     anthropic_key_edit: TextEdit,
@@ -325,6 +341,8 @@ impl CompanionState {
             custom_test_edit: TextEdit::new("Open Calculator and compute 57 * 8"),
             model_edit: TextEdit::new(&cfg.model),
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
+            place_name: TextEdit::new(""),
+            place_target: TextEdit::new(""),
             openai_key_edit: TextEdit::new(&cfg.api().openai_api_key),
             openai_url_edit: TextEdit::new(&cfg.api().openai_base_url),
             anthropic_key_edit: TextEdit::new(&cfg.api().anthropic_api_key),
@@ -476,6 +494,8 @@ impl CompanionState {
             custom_test_edit: TextEdit::new("Open Calculator and compute 57 * 8"),
             model_edit: TextEdit::new(&cfg.model),
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
+            place_name: TextEdit::new(""),
+            place_target: TextEdit::new(""),
             openai_key_edit: TextEdit::new(""),
             openai_url_edit: TextEdit::new(""),
             anthropic_key_edit: TextEdit::new(""),
@@ -811,6 +831,7 @@ impl CompanionState {
     }
 
     fn check_updates(&mut self) {
+        if PERSONAL { return; }
         let (Some(deps), Some(handle)) = (self.deps.clone(), self.app_handle.clone()) else { return };
         if self.checking { return; }
         self.checking = true;
@@ -1420,7 +1441,7 @@ fn inter_style(size: f32, weight: f32) -> TextStyle {
 }
 
 fn companion_kit() -> Kit {
-    let mut k = rune_theme_opencode::kit(true).clone();
+    let mut k = rune_theme_opencode::kit(!PERSONAL).clone();
     let ty = &mut k.ty;
     for style in [&mut ty.ui, &mut ty.ui_medium, &mut ty.ui_compact, &mut ty.small,
         &mut ty.small_medium, &mut ty.body, &mut ty.body_medium, &mut ty.text_small,
@@ -1433,11 +1454,11 @@ fn companion_kit() -> Kit {
     k.c.layer_01 = bg_surface();
     k.c.layer_02 = bg_elevated();
     k.c.layer_03 = bg_hover();
-    k.c.layer_04 = Color::srgb(0x262629);
+    k.c.layer_04 = shade(0x262629, 0xDFDBD4);
     k.c.bg_button_neutral = bg_elevated();
     k.c.bg_contrast = accent();
-    k.c.text_contrast = Color::srgb(0x0A0A0A);
-    k.c.icon_contrast = Color::srgb(0x0A0A0A);
+    k.c.text_contrast = shade(0x0A0A0A, 0xFFFFFF);
+    k.c.icon_contrast = shade(0x0A0A0A, 0xFFFFFF);
     k.c.border_muted = border_subtle();
     k.c.border_base = border_subtle();
     k.c.border_strong = border_strong();
@@ -1544,7 +1565,7 @@ fn toggle_row(
             .child(text(subtitle.to_owned()).w_full().wrap()
                 .font(inter_style(12.5, 420.).lh(18.)).color(text_dim())))
         .child(Switch::new(checked).key(key).label(title).hide_label()
-            .track_on_color(Color::srgb(0x96969E)).on_toggle(on_toggle).build(k))
+            .track_on_color(switch_on()).on_toggle(on_toggle).build(k))
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -1629,6 +1650,12 @@ fn handle_key_capture(s: &mut CompanionState, ev: &KeyEvent, _tx: &mut Tx) -> bo
     true
 }
 
+/// The keys as a Mac keyboard names them. The setting itself keeps its own spelling.
+fn shortcut_label(chord: &str) -> String {
+    if !PERSONAL { return chord.to_owned(); }
+    chord.split('+').map(|key| match key { "Alt" => "Option", "Space" => "Espacio", key => key }).collect::<Vec<_>>().join("+")
+}
+
 /// Where the app lives while its window is closed.
 const TRAY: &str = if cfg!(target_os = "macos") { "menu bar" } else { "tray" };
 
@@ -1681,7 +1708,7 @@ pub fn run_rune_companion(deps: Arc<AppDeps>) {
         fonts: FONTS,
         families: FAMILIES,
         ..AppSpec::new(
-            "BUA Dive",
+            APP_NAME,
             (1140.0, 720.0),
             CompanionState::preview_demo,
             view,
@@ -1693,7 +1720,7 @@ pub fn run_rune_companion(deps: Arc<AppDeps>) {
     let titlebar = titlebar.traffic_lights(10.0, 10.0);
 
     let app = App::new(spec)
-        .color_scheme(ColorScheme::Dark)
+        .color_scheme(if PERSONAL { ColorScheme::Light } else { ColorScheme::Dark })
         .titlebar(titlebar)
         .on_key_capture(handle_key_capture)
         .on_close_request(handle_close_request);
@@ -1740,12 +1767,13 @@ pub fn run_rune_companion(deps: Arc<AppDeps>) {
                 });
             }
             let updates = ready_handle.clone();
-            ready_deps.runtime.spawn(async move {
+            // An update from the main project would replace the personal edition.
+            if !PERSONAL { ready_deps.runtime.spawn(async move {
                 loop {
                     updates.update(|s, _| s.check_updates());
                     tokio::time::sleep(Duration::from_secs(6 * 60 * 60)).await;
                 }
-            });
+            }); }
             // Reconcile external CLI sign-ins as well as browser callbacks after the login terminal exits.
             let auth_handle = ready_handle.clone();
             let auth_deps = Arc::clone(&ready_deps);
@@ -1999,6 +2027,16 @@ pub fn render_headless_snap(out_path: &str, tab: ActiveTab, screen: &str) -> any
             state.cfg_snapshot.provider = ProviderKind::OpenAiByok;
             state.cfg_snapshot.model = "gpt-5.4-mini".into();
             state.model_edit = TextEdit::new("gpt-5.4-mini");
+        }
+        "places" => {
+            state.tab = ActiveTab::Models;
+            state.settings_page = settings::model::PLACES_PAGE;
+            state.cfg_snapshot.voice.shortcuts = ["Clientes, carpeta clientes | ~/Documents/Clientes", "Panel de ventas | ventas.example.com"]
+                .into_iter().filter_map(buadive_core::shortcuts::Shortcut::parse).collect();
+        }
+        "controls" => {
+            state.tab = ActiveTab::Models;
+            state.settings_page = 2;
         }
         "voice" | "voice-ready" => {
             state.tab = ActiveTab::Models;

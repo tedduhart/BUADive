@@ -1,3 +1,4 @@
+use crate::edition::PERSONAL;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -333,7 +334,8 @@ fn default_voice_paths() -> [String; 3] {
     [
         file(crate::paths::TRANSCRIBE_LIB),
         // Moonshine only understands English, so a new install starts with Cohere.
-        find_cohere_2_nano()
+        SpeechModel::Cohere2.installed_path().filter(|_| PERSONAL)
+            .or_else(find_cohere_2_nano)
             .or_else(find_moonshine_medium)
             .unwrap_or_else(|| file("cohere-transcribe-2.0-nano-Q4_K_M.gguf")),
         file("silero_vad.onnx"),
@@ -394,8 +396,8 @@ impl Default for VoiceConfig {
             transcribe_dll_path,
             stt_model_path,
             cohere_vietnamese: false,
-            cohere_spanish: false,
-            wait_for_end: false,
+            cohere_spanish: PERSONAL,
+            wait_for_end: PERSONAL,
             shortcuts: Vec::new(),
             show_transcript: false,
             romanian_speech: false,
@@ -806,8 +808,8 @@ impl Default for AppConfig {
         Self {
             accounts: Vec::new(),
             default_models: Default::default(),
-            provider: ProviderKind::Antigravity,
-            model: "gemini-helium".to_string(),
+            provider: if PERSONAL { ProviderKind::Claude } else { ProviderKind::Antigravity },
+            model: if PERSONAL { "claude-sonnet-5-6" } else { "gemini-helium" }.to_string(),
             reasoning_effort: ReasoningEffort::Low,
             codex_fast: false,
             cli_isolation: false,
@@ -865,8 +867,9 @@ impl AppConfig {
             self.realtime_mode = true;
             self.cli_isolation = true;
             self.speculative_thought_nav = true;
-            self.local_reflex_enabled = true;
-            self.onejev_enabled = true;
+            // These need a separate 620 MB download, which the personal edition leaves out.
+            self.local_reflex_enabled = !PERSONAL;
+            self.onejev_enabled = !PERSONAL;
             if self.provider == ProviderKind::Codex {
                 self.codex_fast = true;
             }
@@ -1169,7 +1172,8 @@ mod tests {
     fn speech_options_are_opt_in_and_persist() {
         let mut saved = serde_json::to_value(VoiceConfig::default()).unwrap();
         for key in ["cohere_vietnamese", "cohere_spanish", "wait_for_end"] {
-            assert_eq!(saved[key], false);
+            // The personal edition starts with Spanish and whole sentences.
+            assert_eq!(saved[key], PERSONAL && key != "cohere_vietnamese", "{key}");
             saved.as_object_mut().unwrap().remove(key);
         }
         let mut voice: VoiceConfig = serde_json::from_value(saved).unwrap();
@@ -1270,8 +1274,8 @@ mod tests {
     #[test]
     fn default_config_uses_helium_low_and_safe_hotkey() {
         let mut cfg = AppConfig::default();
-        assert_eq!(cfg.provider, ProviderKind::Antigravity);
-        assert_eq!(cfg.model, "gemini-helium");
+        let (provider, model) = if PERSONAL { (ProviderKind::Claude, "claude-sonnet-5-6") } else { (ProviderKind::Antigravity, "gemini-helium") };
+        assert_eq!((&cfg.provider, cfg.model.as_str()), (&provider, model));
         assert_eq!(cfg.reasoning_effort, ReasoningEffort::Low);
         assert!(!cfg.hotkeys.hold_to_talk);
         assert_eq!(cfg.hotkeys.toggle_notch, "Alt+Shift+Space");
@@ -1287,6 +1291,7 @@ mod tests {
         assert_eq!(cfg.notch_mode, NotchMode::Compact);
         assert_eq!(cfg.notch_mode.toggled(), NotchMode::Detailed);
         assert_eq!(cfg.readiness_ttl_secs, 120);
+        cfg.provider = ProviderKind::Antigravity;
         cfg.model = "gemini-4-neon-high".into();
         cfg.normalize_model_variant();
         assert_eq!(cfg.model, "gemini-4-neon");

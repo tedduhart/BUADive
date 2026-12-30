@@ -1,6 +1,7 @@
 use super::super::*;
 
 pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
+    let shortcut = shortcut_label(&s.cfg_snapshot.hotkeys.toggle_notch);
     let line = || if stack { col().w_full().gap(8.) } else { row().w_full().items_center().justify_between().gap(12.) };
     let label_column = || if stack { col().w_full() } else { col().grow(1.).shrink().min_w(0.) };
     let notch_mode_idx = match s.cfg_snapshot.notch_mode {
@@ -30,7 +31,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                             ),
                     )
                     .child(
-                        SegmentedControl::new(&["Compact", "Detailed"], Some(notch_mode_idx))
+                        SegmentedControl::new(&[&*buadive_core::es::tr("Compact"), &*buadive_core::es::tr("Detailed")], Some(notch_mode_idx))
                             .key("seg-notch-mode")
                             .fit()
                             .on_pick(|s: &mut CompanionState, idx: usize, _| {
@@ -103,7 +104,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 },
                 k,
             ))
-            .child(toggle_row(
+            .children((!PERSONAL).then(|| toggle_row(
                 if cfg!(target_os = "linux") { "Start at login" } else { "Start with Windows" },
                 if cfg!(target_os = "linux") { "Launch quietly in the background (notch + tray) when you sign in." } else { "Launch quietly in the background (notch + tray) when you sign in to Windows." },
                 s.cfg_snapshot.launch_at_startup,
@@ -126,11 +127,11 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                     }
                 },
                 k,
-            )),
+            ))),
     );
     let tasks = section_card("Task execution", col().w_full().gap(10.)
-            .child(toggle_row("Live typing", "Start after three words while typing", s.live_word_steer,
-                "sw-3word", |s| s.live_word_steer = !s.live_word_steer, k))
+            .children((!PERSONAL).then(|| toggle_row("Live typing", "Start after three words while typing", s.live_word_steer,
+                "sw-3word", |s| s.live_word_steer = !s.live_word_steer, k)))
             .child(toggle_row(
                 "Show agent cursor",
                 "Follow clicks and gestures on screen. The notch shows what BUA is doing.",
@@ -142,7 +143,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 },
                 k,
             ))
-            .child(toggle_row(
+            .children((!PERSONAL).then(|| toggle_row(
                 "Follow screen changes",
                 "Watch for changes during a task.",
                 s.cfg_snapshot.dom_event_steering,
@@ -152,7 +153,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                     s.commit_config(true);
                 },
                 k,
-            ))
+            )))
             .child(toggle_row(
                 "Mouse override",
                 "Cancel when you move the mouse quickly during a glide.",
@@ -164,7 +165,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 },
                 k,
             ))
-            .child(toggle_row(
+            .children((!PERSONAL).then(|| toggle_row(
                 "Stream actions incrementally",
                 "Dispatch validated actions as tokens arrive instead of waiting for full replies.",
                 s.cfg_snapshot.streaming_execution,
@@ -174,7 +175,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                     s.commit_config(true);
                 },
                 k,
-            ))
+            )))
             .child(toggle_row(
                 "Keep my mouse free",
                 if cfg!(target_os = "linux") { "Use accessible controls or independent touch taps on Hyprland. Block gestures that need your mouse." } else { "Use accessible controls and skip mouse gestures. Apps can still take keyboard focus." },
@@ -186,7 +187,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 },
                 k,
             ))
-            .child(toggle_row(
+            .children((!PERSONAL).then(|| toggle_row(
                 "Number controls in screenshots",
                 "Label up to 48 targets to help the model click the right control.",
                 s.cfg_snapshot.set_of_mark_enabled,
@@ -196,7 +197,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                     s.commit_config(true);
                 },
                 k,
-            )),
+            ))),
     );
     let safety = section_card("Permissions and network", col().w_full().gap(10.)
             .child(toggle_row(
@@ -210,7 +211,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 },
                 k,
             ))
-            .child(toggle_row(
+            .children((!PERSONAL).then(|| toggle_row(
                 "Track network health",
                 "Detect weak or offline internet and distinguish it from slow AI providers.",
                 s.cfg_snapshot.network_health_monitoring,
@@ -220,9 +221,8 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                     s.commit_config(true);
                 },
                 k,
-            ))
-            .child(
-                row()
+            )))
+            .children((!PERSONAL).then(|| row()
                     .w_full()
                     .items_center()
                     .justify_between()
@@ -236,7 +236,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                         )
                         .font(inter_style(11.5, 450.0).lh(15.0))
                         .color(if s.live_status.network_badge.is_some() {
-                            Color::srgb(0xFBBF24)
+                            notice_color()
                         } else {
                             text_muted()
                         }),
@@ -249,8 +249,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                             .on_press(|s: &mut CompanionState| s.check_network_now())
                             .build(k)
                             .key("btn-check-network"),
-                    ),
-            ),
+                    ))),
     );
     let other = section_card("Voice and memory", col().w_full().gap(10.)
             .children(cfg!(windows).then(|| toggle_row(
@@ -278,7 +277,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 },
                 k,
             )))
-            .child(toggle_row(
+            .children((!PERSONAL).then(|| toggle_row(
                 "Context speech correction",
                 "Normalize app & channel names from screen context without changing dictated text.",
                 s.cfg_snapshot.voice.contextual_correction,
@@ -289,7 +288,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                     s.commit_config(true);
                 },
                 k,
-            ))
+            )))
             .child(
                 line().pt(8.)
                     .child(
@@ -363,7 +362,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                                 if s.recording_hotkey {
                                     "Listening for keys…"
                                 } else {
-                                    &s.cfg_snapshot.hotkeys.toggle_notch
+                                    &shortcut
                                 },
                                 text_primary(),
                             ))
@@ -388,7 +387,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                             .width(None)
                             .on_edit(|s: &mut CompanionState| &mut s.hotkey_edit)
                             .on_submit(|s: &mut CompanionState, _| s.apply_typed_hotkey())
-                            .label("Type a shortcut, e.g. Cmd+Shift+K")
+                            .label(buadive_core::es::tr("Type a shortcut, e.g. Cmd+Shift+K"))
                             .build(k)
                             .key("manual-mic-shortcut"),
                     ))

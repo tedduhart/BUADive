@@ -43,7 +43,7 @@ pub(super) fn build_custom_titlebar(s: &CompanionState, leading: f32, trailing: 
             .fill(warning_color().alpha(0.12))
             .hover(warning_color().alpha(0.22))
             .role("button")
-            .label("Stop execution and mic")
+            .label(buadive_core::es::tr("Stop execution and mic"))
             .on_press(|s: &mut CompanionState| s.stop_active())
             .child(icon(&ICON_STOP, 11.).color(warning_color()))
             .child(
@@ -105,8 +105,8 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
     });
     let brand = row().key("sidebar-brand").w_full().px(20.).gap(9.).items_center()
         .child(crate::art::sidebar_mark(34.))
-        .child(text("BUA Dive").font(inter_style(18., 620.).lh(24.)).color(text_primary()))
-        .child(pill_badge(APP_SHORT_VERSION, text_muted()));
+        .child(rune::text(APP_NAME).font(inter_style(if PERSONAL { 15.5 } else { 18. }, 620.).lh(24.)).color(text_primary()))
+        .children((!PERSONAL).then(|| pill_badge(APP_SHORT_VERSION, text_muted())));
     let brand = if has_titlebar {
         // Preserve the logo center and navigation position below the 34-point strip.
         brand.h(64.).pb(8.)
@@ -115,7 +115,7 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
     };
 
     let model = row().key("sidebar-model").w_full().h(56.).px(11.).gap(8.)
-        .items_center().radius(10.).hover(bg_hover()).role("button").label("Change model")
+        .items_center().radius(10.).hover(bg_hover()).role("button").label(buadive_core::es::tr("Change model"))
         .on_press(|s: &mut CompanionState| {
             s.menu_open = false;
             s.tab = ActiveTab::Models;
@@ -148,7 +148,7 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
             )
     };
 
-    let new_session = row().key("new-session-btn").role("button").label("New session")
+    let new_session = row().key("new-session-btn").role("button").label(buadive_core::es::tr("New session"))
         .w_full().h(38.).px(12.).gap(10.).radius(10.).items_center()
         .fill(accent().alpha(0.045)).border(1., border_strong()).hover(accent().alpha(0.11))
         .on_press(|s: &mut CompanionState| {
@@ -208,12 +208,13 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
     let shortcut = if s.recording_hotkey {
         "Press keys…".to_string()
     } else {
-        s.cfg_snapshot.hotkeys.toggle_notch.replace('+', " + ")
+        let keys = shortcut_label(&s.cfg_snapshot.hotkeys.toggle_notch);
+        if PERSONAL { keys.replace("Option", "Opt") } else { keys.replace('+', " + ") }
     };
     let shortcut_button = row().key("footer-hotkey-recorder").w_full()
         .h(40.).px(10.).gap(10.).radius(9.).items_center().hover(bg_hover())
-        .role("button").label("Change microphone shortcut")
-        .help("Record a new shortcut. Press Esc to cancel.")
+        .role("button").label(buadive_core::es::tr("Change microphone shortcut"))
+        .help(buadive_core::es::tr("Record a new shortcut. Press Esc to cancel."))
         .on_press(|s: &mut CompanionState| s.start_recording_hotkey())
         .child(icon(&ICON_MIC, 17.).color(if s.voice_ui.listening { accent() } else { text_muted() }))
         .child(text("Voice").font(inter_style(13., 500.)).color(text_muted()))
@@ -227,8 +228,8 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
 
     let feedback_button = row().key("sidebar-feedback").w_full()
         .h(36.).px(10.).gap(9.).radius(9.).items_center().hover(bg_hover())
-        .role("button").label("Feedback / Complaints")
-        .help("Open the BUA Dive feedback & complaints form in your default browser.")
+        .role("button").label(buadive_core::es::tr("Feedback / Complaints"))
+        .help(buadive_core::es::tr("Open the BUA Dive feedback & complaints form in your default browser."))
         .on_press(|s: &mut CompanionState| {
             s.menu_open = false;
             if s.deps.is_some() {
@@ -256,7 +257,8 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
                 s.settings_page = 4;
             }).build(k).key("show-updates"));
     }
-    let footer = footer.child(ultra_button).child(shortcut_button).child(model).child(feedback_button);
+    let footer = footer.child(ultra_button).child(shortcut_button).child(model)
+        .children((!PERSONAL).then_some(feedback_button));
 
     let sidebar = if blurred && cfg!(target_os = "macos") {
         col().fill(bg_sidebar().alpha(0.90)).system_material(rune::SystemMaterial::Sidebar)
@@ -289,9 +291,9 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
 pub(super) fn ultra_fast_switch(s: &CompanionState, k: &Kit, key: &'static str) -> El {
     Switch::new(s.cfg_snapshot.ultra_fast_mode)
         .key(key)
-        .label("Ultra-fast mode")
+        .label(buadive_core::es::tr("Ultra-fast mode"))
         .hide_label()
-        .track_on_color(Color::srgb(0x96969E))
+        .track_on_color(switch_on())
         .on_toggle(CompanionState::toggle_ultra_fast)
         .build(k)
 }

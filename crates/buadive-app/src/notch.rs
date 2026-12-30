@@ -1,3 +1,4 @@
+use buadive_core::es::tr;
 use anyhow::{anyhow, Result};
 use buadive_agent::{AgentHarness, harness::{Activity, LiveStatus}};
 use buadive_core::{AppConfig, NotchMode, SteeringHub};
@@ -890,7 +891,7 @@ fn expanded_detail_lines(
     };
     let trimmed = source.trim();
     if trimmed.is_empty() {
-        return vec!["(empty)".to_string()];
+        return vec![tr("(empty)").into_owned()];
     }
     wrap_text_lines(trimmed, font, font_px, max_w, MAX_EXPAND_LINES)
 }
@@ -1318,6 +1319,7 @@ fn paint_compact_notch(
     let transform = Transform::from_scale(scale, scale);
     let cy = motion.header_y();
     let (phase, primary_label, sub_label) = resolve_compact_phase(rows);
+    let (primary_label, sub_label) = (&*tr(primary_label), tr(&sub_label));
     let sec = rows.seconds;
 
     let alpha_f = motion.compact_opacity();
@@ -1521,7 +1523,7 @@ fn paint_compact_notch(
     if rows.typing_active || !rows.draft.is_empty() {
         if let Some(fr) = face_reg {
             let (shown, col) = if rows.draft.is_empty() {
-                ("Control computer".to_string(), scale_rgb((146, 160, 182), alpha_f))
+                (tr("Control computer").into_owned(), scale_rgb((146, 160, 182), alpha_f))
             } else {
                 (truncate_tail(rows.draft, fr, primary_px, max_text_w - 4.0 * scale), scale_rgb((244, 246, 250), alpha_f))
             };
@@ -1611,7 +1613,7 @@ fn paint_compact_notch(
         }
         if let Some(fb) = face_bold {
             let hide_px = 10.2 * scale;
-            let hw = buadive_cursor::typography::measure_text("Hide", hide_px, Some(fb));
+            let hw = buadive_cursor::typography::measure_text(&tr("Hide"), hide_px, Some(fb));
             let hx = ((hx0 + hx1) * 0.5 * scale - hw * 0.5) as i32;
             let hy = (((hy0 + hy1) * 0.5 + 3.4) * scale) as i32;
             let col = if hovered_hide {
@@ -1619,7 +1621,7 @@ fn paint_compact_notch(
             } else {
                 scale_rgb((186, 186, 194), out_alpha)
             };
-            draw_text(&mut frame, fb, "Hide", hide_px, hx, hy, col);
+            draw_text(&mut frame, fb, &tr("Hide"), hide_px, hx, hy, col);
         }
 
         // Wrapped monochrome agent reply text
@@ -1642,7 +1644,7 @@ fn paint_compact_notch(
                     ("Next", lw - 45., page + 1 < pages),
                 ] {
                     let color = if enabled { (239, 239, 241) } else { (133, 133, 142) };
-                    draw_text(&mut frame, fr, label, px, (x * scale) as i32, baseline, scale_rgb(color, out_alpha));
+                    draw_text(&mut frame, fr, &tr(label), px, (x * scale) as i32, baseline, scale_rgb(color, out_alpha));
                 }
             }
             let visible = lines.chunks(page_size).nth(page).unwrap_or_default();
@@ -1762,7 +1764,7 @@ fn paint_shell(motion: NotchMotion, scale: f32) -> Option<Pixmap> {
     };
     if progress < 1. {
         static LOGO: OnceLock<Option<Pixmap>> = OnceLock::new();
-        let logo = LOGO.get_or_init(|| Pixmap::decode_png(include_bytes!("../../../assets/cursor.png")).ok());
+        let logo = LOGO.get_or_init(|| Pixmap::decode_png(crate::art::MARK_ON_BLACK).ok());
         stamp(logo.as_ref()?, 1. - progress);
     }
     if progress > 0. {
@@ -1915,7 +1917,8 @@ fn paint_notch(
     } else {
         (String::new(), 0)
     };
-    let phase = phase_owned.as_str();
+    let phase_text = tr(&phase_owned);
+    let phase = &*phase_text;
     let face = bold.or(regular);
     let badge_w = 34. + buadive_cursor::typography::measure_text(phase, 11. * scale, face) / scale;
     let badge_x = if stop_active { lw - 43. - badge_w } else { lw - 14. - badge_w };
@@ -1948,11 +1951,11 @@ fn paint_notch(
         let max_w = (right - text_x - 14.).max(30.) * scale;
         let size = 13.0 * scale;
         let shown = if !rows.listening && !rows.running {
-            if rows.monitoring { "Standby" } else { "Muted" }.to_string()
+            tr(if rows.monitoring { "Standby" } else { "Muted" }).into_owned()
         } else if rows.speech.is_empty() {
-            "Listening…".to_string()
+            tr("Listening…").into_owned()
         } else {
-            truncate_tail(rows.speech, f, size, max_w)
+            truncate_tail(&tr(rows.speech), f, size, max_w)
         };
         let col = if rows.listening && !rows.partial.is_empty() {
             scale_rgb((195,195,201), alpha_f)
@@ -1986,7 +1989,7 @@ fn paint_notch(
             draw_text(
                 &mut frame,
                 fb,
-                label,
+                &tr(label),
                 tag_size,
                 (17.0 * scale) as i32,
                 ((cy + 3.6) * scale) as i32,
@@ -2005,7 +2008,7 @@ fn paint_notch(
             }
             let max_w = (lw - inset - content_x).max(60.0) * scale;
             let size = if r_idx == 3 { 12.2 * scale } else { 11.6 * scale };
-            let flat = content.trim().replace('\n', "  ");
+            let flat = tr(content.trim()).replace('\n', "  ");
             let display = if flat.is_empty() {
                 if active { format!("{phase}…") } else { "—".into() }
             } else {

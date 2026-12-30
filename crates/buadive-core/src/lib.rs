@@ -1,6 +1,8 @@
 pub mod app_command;
 pub mod app_notes;
 pub mod config;
+pub mod edition;
+pub mod es;
 pub mod indonesian;
 pub mod memory;
 pub mod network;

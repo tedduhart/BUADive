@@ -96,9 +96,9 @@ pub(crate) fn build_tests_pane(s: &CompanionState, k: &Kit) -> El {
             el().grow(1.0).shrink().min_w(0.0).child(
                 TextInput::new(&s.custom_test_edit)
                     .width(None)
-                    .placeholder("Enter a desktop task")
+                    .placeholder(buadive_core::es::tr("Enter a desktop task"))
                     .on_edit(|s: &mut CompanionState| &mut s.custom_test_edit)
-                    .label("Custom benchmark prompt")
+                    .label(buadive_core::es::tr("Custom benchmark prompt"))
                     .build(k),
             ),
         )

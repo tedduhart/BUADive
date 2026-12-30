@@ -3,11 +3,11 @@ use super::super::*;
 pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays: &mut Vec<El>) -> El {
     let line = || if stack { col().w_full().gap(8.) } else { row().w_full().items_center().justify_between().gap(12.) };
     let label_column = || if stack { col().w_full() } else { col().grow(1.).shrink().min_w(0.) };
-    let devices = std::iter::once(SelectOption::new("", "System default"))
+    let devices = std::iter::once(SelectOption::new("", buadive_core::es::tr("System default")))
         .chain(s.input_devices.iter().map(|name| SelectOption::new(name, name)));
     let current = s.cfg_snapshot.voice.input_device.as_deref().unwrap_or_default().trim();
     let microphone = Select::options("microphone-picker", devices)
-        .current(Some(current)).placeholder("Device unavailable").label("Input device")
+        .current(Some(current)).placeholder(buadive_core::es::tr("Device unavailable")).label(buadive_core::es::tr("Input device"))
         .appearance(SelectAppearance::Field).fill().match_trigger_width().control_size(ControlSize::Large)
         .open_state(&s.microphone_picker, |s: &mut CompanionState| &mut s.microphone_picker)
         .on_choose(|s: &mut CompanionState, name, _| {
@@ -64,8 +64,8 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
             .iter()
             .map(|m| SelectOption::new(m.file_name(), format!("{} · Retired", m.display_name()))),
     )
-    .label("Legacy models")
-    .placeholder("Legacy models (Moonshine Medium · Retired)")
+    .label(buadive_core::es::tr("Legacy models"))
+    .placeholder(buadive_core::es::tr("Legacy models (Moonshine Medium · Retired)"))
     .current(s.speech_model.is_legacy().then(|| s.speech_model.file_name()))
     .appearance(SelectAppearance::Field)
     .fill()
@@ -82,7 +82,7 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
     let voice_card = section_card("Speech recognition", col().w_full().gap(12.)
             .child(field_label("Cohere Transcribe 2 Nano is the main model. Speech is transcribed locally on this computer."))
             .child(super::super::welcome::speech_options(s, k, "seg-speech-model", stack))
-            .child(legacy_speech)
+            .children((!PERSONAL).then_some(legacy_speech))
             .children((s.speech_model == SpeechModel::ParakeetUltra).then(|| {
                 toggle_row(
                     "Romanian speech (Română)",
@@ -117,7 +117,7 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                     k,
                 )
             }))
-            .children(s.speech_model.is_cohere().then(|| {
+            .children((!PERSONAL && s.speech_model.is_cohere()).then(|| {
                 toggle_row(
                     "Vietnamese speech (Tiếng Việt)",
                     "Use Vietnamese for speech recognition. Turn off to detect the language automatically.",
@@ -146,6 +146,18 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                     if let Some(ref deps) = s.deps {
                         deps.voice.reload(s.cfg_snapshot.voice.clone());
                     }
+                },
+                k,
+            ))
+            .child(toggle_row(
+                "Show what I say",
+                "Writes your words in the notch and in this window. Hiding them does not change what is heard.",
+                s.cfg_snapshot.voice.show_transcript,
+                "sw-show-transcript",
+                |s: &mut CompanionState| {
+                    s.cfg_snapshot.voice.show_transcript = !s.cfg_snapshot.voice.show_transcript;
+                    s.commit_config(true);
+                    crate::notch::wake();
                 },
                 k,
             ))
@@ -199,7 +211,7 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                             .iter()
                             .position(|&v| v == s.cfg_snapshot.voice.idle_unload_secs)
                             .unwrap_or(2);
-                        SegmentedControl::new(&["Never", "1m", "5m", "15m", "30m"], Some(idle_idx))
+                        SegmentedControl::new(&[&*buadive_core::es::tr("Never"), "1m", "5m", "15m", "30m"], Some(idle_idx))
                             .key("seg-voice-idle-unload")
                             .fit()
                             .on_pick(|s: &mut CompanionState, idx: usize, _| {
@@ -245,7 +257,7 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                 },
                 k,
             ))
-            .child(toggle_row(
+            .children((!PERSONAL).then(|| toggle_row(
                 "Wake with “Hey Dive”",
                 "Keeps the mic and local speech model on in standby. Say “Hey Dive” alone or before a task. Stop returns to standby.",
                 s.cfg_snapshot.voice.wake_on_hey_dive,
@@ -261,7 +273,7 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                     s.commit_config(true);
                 },
                 k,
-            ));
+            )));
     #[cfg(all(windows, target_arch = "x86_64"))]
     let controls = controls.child(spoken_replies(s, k, stack));
     col().w_full().gap(16.).child(input)

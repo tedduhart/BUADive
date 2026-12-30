@@ -17,7 +17,11 @@ use std::ptr::NonNull;
 use std::sync::mpsc;
 use std::time::Duration;
 
-const RECORDING_HELP: &str = "Screen Recording permission is off. Open System Settings > Privacy & Security > Screen & System Audio Recording, enable the app running BUA Dive (your terminal when started from one), then restart it. If it is already on, it may belong to an older build: press Reset in BUA Dive under Settings > Permissions, or run `tccutil reset ScreenCapture com.buadive.app` in Terminal, then reopen BUA Dive and allow access again.";
+const RECORDING_HELP: &str = if buadive_core::edition::PERSONAL {
+    "Falta el permiso de Grabación de pantalla. Abre Ajustes del Sistema > Privacidad y seguridad > Grabación de pantalla, activa Ted's Voice Control y vuelve a abrir la app. Si ya aparece activado, ve a Ajustes > Permisos en la app, pulsa Restablecer y acepta otra vez."
+} else {
+    "Screen Recording permission is off. Open System Settings > Privacy & Security > Screen & System Audio Recording, enable the app running BUA Dive (your terminal when started from one), then restart it. If it is already on, it may belong to an older build: press Reset in BUA Dive under Settings > Permissions, or run `tccutil reset ScreenCapture com.buadive.app` in Terminal, then reopen BUA Dive and allow access again."
+};
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(4);
 
 pub fn can_record_screen() -> bool {

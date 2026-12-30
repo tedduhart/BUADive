@@ -3355,13 +3355,7 @@ fn is_slow_launch_app(app_low: &str) -> bool {
 }
 
 fn is_self_target_query(q: &str) -> bool {
-    let compact: String = q
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect();
-    matches!(compact.as_str(), "buadive" | "buadiveexe" | "buadivecomputer")
+    buadive_core::edition::is_own_name(q)
 }
 
 /// Returns a site-matching query when `open_url` targets a root app/site homepage that should

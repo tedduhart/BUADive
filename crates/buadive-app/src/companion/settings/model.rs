@@ -1,5 +1,8 @@
 use super::super::*;
 
+/// "Mis accesos" in the personal edition.
+pub(crate) const PLACES_PAGE: usize = 6;
+
 pub(crate) fn build_models_pane(s: &CompanionState, k: &Kit, stack: bool) -> El {
     let inset = if stack { 16. } else { 32. };
     let mut actions = row().gap(8.).items_center();
@@ -33,6 +36,8 @@ pub(crate) fn build_models_pane(s: &CompanionState, k: &Kit, stack: bool) -> El 
     for (idx, label) in ["Model", "Voice", "Controls", "Providers", "Updates"].into_iter()
         .chain(cfg!(target_os = "macos").then_some("Permissions")).enumerate()
     {
+        // Signing in is on the Model page, and the personal edition doesn't update itself.
+        if PERSONAL && matches!(idx, 3 | 4) { continue; }
         let active = s.settings_page == idx;
         tabs = tabs.child(row().key(format!("settings-page-{idx}")).role("button").label(label)
             .px(if stack { 7. } else { 10. }).h(39.).center()
@@ -46,12 +51,21 @@ pub(crate) fn build_models_pane(s: &CompanionState, k: &Kit, stack: bool) -> El 
             .child(text(label).font(inter_style(if stack { 12.5 } else { 14. }, if active { 560. } else { 450. }))
                 .color(if active { accent() } else { text_muted() })));
     }
+    if PERSONAL {
+        let active = s.settings_page == PLACES_PAGE;
+        tabs = tabs.child(row().key("settings-page-places").role("button").label(buadive_core::es::tr("Shortcuts"))
+            .px(if stack { 7. } else { 10. }).h(39.).center().hover(text_primary().alpha(0.045))
+            .border_sides([0., 0., 2., 0.], if active { accent() } else { Color::TRANSPARENT })
+            .on_press(|s: &mut CompanionState| s.settings_page = PLACES_PAGE)
+            .child(text("Shortcuts").font(inter_style(if stack { 12.5 } else { 14. }, if active { 560. } else { 450. }))
+                .color(if active { accent() } else { text_muted() })));
+    }
     let mut overlays = Vec::new();
     let page = match s.settings_page {
             1 => col().w_full().gap(16.).child(super::voice::voice_settings(s, k, stack, &mut overlays)).child(super::super::welcome::voice_setup(s,k))
-                .child(Button::new("Review setup").variant(ButtonVariant::GhostMuted)
+                .children((!PERSONAL).then(|| Button::new("Review setup").variant(ButtonVariant::GhostMuted)
                     .on_press(|s: &mut CompanionState| {s.intro_seconds = 3.; s.setup_page = Some(0);})
-                    .build(k).key("review-setup")),
+                    .build(k).key("review-setup"))),
             2 => super::controls::control_settings(s, k, stack),
             3 => super::super::providers::provider_settings(s, k, stack),
             4 => {
@@ -70,6 +84,7 @@ pub(crate) fn build_models_pane(s: &CompanionState, k: &Kit, stack: bool) -> El 
                         .on_press(|s: &mut CompanionState| if crate::updates::ready() {s.restart_for_update()} else {s.check_updates()})
                         .build(k).key("check-updates"))))
             }
+            PLACES_PAGE => super::places::place_settings(s, k, stack),
             #[cfg(target_os = "macos")]
             5 => super::permissions::permission_settings(s, k, stack),
             _ => model_settings(s, k, stack, &mut overlays),
@@ -151,15 +166,17 @@ pub(super) fn model_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
     if !supported_efforts.is_empty() && !supported_efforts.contains(&ReasoningEffort::None) {
         supported_efforts.insert(0, ReasoningEffort::None);
     }
-    let effort_labels: Vec<&'static str> = supported_efforts.iter().map(|e| e.label()).collect();
+    let effort_names: Vec<_> = supported_efforts.iter().map(|e| buadive_core::es::tr(e.label())).collect();
+    let effort_labels: Vec<&str> = effort_names.iter().map(|e| &**e).collect();
     let effort_idx = supported_efforts
         .iter()
         .position(|e| *e == s.cfg_snapshot.reasoning_effort)
         .unwrap_or(0);
 
     let providers = Select::options("provider-picker", ProviderKind::all().iter()
-        .map(|p| SelectOption::new(p.id(), p.short_name())))
-        .label("Provider").current(Some(s.cfg_snapshot.provider.id()))
+        .filter(|p| !PERSONAL || matches!(p, ProviderKind::Claude | ProviderKind::Codex) || **p == s.cfg_snapshot.provider)
+        .map(|p| SelectOption::new(p.id(), if PERSONAL && *p == ProviderKind::Codex { "ChatGPT" } else { p.short_name() })))
+        .label(buadive_core::es::tr("Provider")).current(Some(s.cfg_snapshot.provider.id()))
         .appearance(SelectAppearance::Field).fill().match_trigger_width().control_size(ControlSize::Large)
         .open_state(&s.provider_picker, |s: &mut CompanionState| &mut s.provider_picker)
         .on_choose(|s: &mut CompanionState, value, _| {
@@ -171,7 +188,7 @@ pub(super) fn model_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
 
     let models = Select::options("model-picker", provider_models.iter()
         .map(|m| SelectOption::new(m.id.clone(), m.name.clone())))
-        .label("Model").placeholder("Custom model").current(Some(&s.cfg_snapshot.model))
+        .label(buadive_core::es::tr("Model")).placeholder(buadive_core::es::tr("Custom model")).current(Some(&s.cfg_snapshot.model))
         .appearance(SelectAppearance::Field).fill().match_trigger_width().control_size(ControlSize::Large)
         .open_state(&s.model_picker, |s: &mut CompanionState| &mut s.model_picker)
         .on_choose(move |s: &mut CompanionState, value, _| {
@@ -483,8 +500,7 @@ pub(super) fn model_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                 .then(|| accounts::picker(s, k, &s.cfg_snapshot.provider, "model")))
             .child(
                 (if stack { col().w_full().gap(8.) } else { row().w_full().gap(12.).items_center() })
-                    .child(
-                        label_column()
+                    .children((!PERSONAL).then(|| label_column()
                             .gap(4.0)
                             .child(field_label("Model identifier"))
                             .child(
@@ -495,10 +511,9 @@ pub(super) fn model_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                                         s.commit_config(true);
                                         s.prewarm_selected_provider();
                                     })
-                                    .label("Model ID")
+                                    .label(buadive_core::es::tr("Model ID"))
                                     .build(k),
-                            ),
-                    )
+                            )))
                     .child(if !effort_labels.is_empty() {
                         let choices = supported_efforts.clone();
                         col()
@@ -549,8 +564,8 @@ pub(super) fn model_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
     col().gap(16.)
         .child(speed)
         .child(active_card)
-        .child(section_card("Execution", execution))
-        .child(section_card("Local models", local_models))
+        .children((!PERSONAL).then(|| section_card("Execution", execution)))
+        .children((!PERSONAL).then(|| section_card("Local models", local_models)))
 }
 
 pub(super) fn ultra_fast_card(
@@ -586,7 +601,7 @@ pub(super) fn ultra_fast_card(
                 .child(field_label(&format!("{progress}%"))))
             .child(row().w_full().h(4.).radius(2.).fill(bg_hover())
                 .child(el().w_frac(f32::from(progress) / 100.).h_full().radius(2.).fill(accent()))));
-    } else if active && !all_ready {
+    } else if active && !all_ready && !PERSONAL {
         let missing_mb = crate::install::ultra_fast_missing_mb();
         let needs_pack = missing_mb > 0;
         let mut info = col().gap(4.).min_w(0.);

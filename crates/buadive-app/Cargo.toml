@@ -8,6 +8,9 @@ license.workspace = true
 name = "buadive"
 path = "src/main.rs"
 
+[features]
+personal = ["buadive-core/personal"]
+
 [dependencies]
 anyhow.workspace = true
 arboard.workspace = true
