@@ -745,14 +745,15 @@ pub fn is_consequential_label(label: &str) -> bool {
     CONSEQUENTIAL_LABELS.contains(&low)
         || CONSEQUENTIAL_PREFIXES.iter().any(|p| low.starts_with(p))
         || buadive_core::french::is_consequential_label(label)
+        || buadive_core::spanish::is_consequential_label(label)
 }
 
 /// Whether Enter in a text box with this label sends a message or comment.
 pub fn is_message_field(label: &str) -> bool {
-    if buadive_core::french::is_search_field(label) {
+    if buadive_core::french::is_search_field(label) || buadive_core::spanish::is_search_field(label) {
         return false;
     }
-    if buadive_core::french::is_message_field(label) {
+    if buadive_core::french::is_message_field(label) || buadive_core::spanish::is_message_field(label) {
         return true;
     }
     let low = buadive_core::romanian::fold(label);
@@ -1058,6 +1059,24 @@ mod tests {
             assert!(is_message_field(label), "{label}");
         }
         for label in ["Rechercher dans les messages", "Search messages"] {
+            assert!(!is_message_field(label), "{label}");
+        }
+    }
+
+    #[test]
+    fn spanish_labels_need_authorization() {
+        for label in ["Enviar", "Pagar $5.000", "Eliminar para siempre", "Comprar ahora", "Finalizar compra"] {
+            assert!(is_consequential_label(label), "{label}");
+            let step = serde_json::json!({ "name": label });
+            assert!(is_consequential_step("click", &step), "{label}");
+        }
+        for label in ["Cancelar", "Enviados", "Métodos de pago", "Enviar al fondo", "Pública"] {
+            assert!(!is_consequential_label(label), "{label}");
+        }
+        for label in ["Escribe un mensaje", "Agrega un comentario…", "Responder a Ana"] {
+            assert!(is_message_field(label), "{label}");
+        }
+        for label in ["Buscar mensajes", "Buscar comentarios"] {
             assert!(!is_message_field(label), "{label}");
         }
     }

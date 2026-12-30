@@ -163,6 +163,10 @@ Pick **Romanian + 24 European** under **Speech recognition** in the voice settin
 
 Pick **Cohere Transcribe 2 Nano** or **Romanian + 24 European** under **Speech recognition** in the voice settings. Both understand French. Stop, scrolling, tab control, volume, web searches and opening apps also work in French without a model turn, with or without accents: “Arrête”, “Descends”, “Ferme l’onglet”, “Monte le son”, “Ouvre la calculatrice”, “Cherche des recettes sur YouTube”. “Annule” drops the current task. Buttons such as “Envoyer”, “Supprimer” and “Payer” ask for confirmation, and you can answer “Oui” or “Non”. The provider receives your original words.
 
+### Use it with Spanish apps
+
+Buttons such as “Enviar”, “Eliminar”, “Pagar” and “Finalizar compra” ask for confirmation, and so does Enter in a box such as “Escribe un mensaje”. There are no local Spanish voice commands yet, so press **Esc** to stop a task. The provider receives your original words.
+
 ### Speak Arabic
 
 If short Vietnamese commands are transcribed in another language, select **Cohere Transcribe 2 Nano** in **Settings → Voice** and enable **Vietnamese speech (Tiếng Việt)**. This sets the input language to Vietnamese for local transcription. Turn it off for automatic language detection when switching languages. Other speech models ignore this setting.
@@ -199,6 +203,7 @@ See the [Linux setup and desktop compatibility guide](docs/linux.md) for runtime
 - On a Mac, **Settings → Permissions** shows whether BUA Dive has the access it needs. If access is on in System Settings but missing here, it may belong to an older build. Press **Reset**, reopen BUA Dive and allow access again.
 - To keep BUA Dive running when you close its window, turn on **Settings → Controls → Close to tray**. Both settings are off by default.
 - Control BUA Dive by voice or by typing: “stop listening”, “hide the notch”, “show the notch” and “open BUA Dive”. Natural variations and combinations work too, such as “could you stop listening and hide the notch”, and so does Indonesian: “berhenti mendengarkan”, “sembunyikan notch”, “tampilkan notch”. These run without a model turn, and a running task continues. If you pause after “stop”, that word cancels the task. Your provider handles other wordings. After “stop listening”, use the shortcut to talk again.
+- BUA Dive asks before it opens a terminal and before it presses Enter in one, because that runs a command. Terminals inside other apps, such as VS Code, are not covered.
 - Launching BUA Dive while it is already running shows the running window instead of starting a second copy.
 - Listening continues across pauses. One mic session shares a timeline until Stop, a session change or a provider switch. Muting leaves the task running. Use **Stop** on the notch or **Esc** to cancel the task.
 - The agent cursor is a visual overlay. UI Automation can activate controls directly. Native clicks, scrolling, drawing and dragging can temporarily move the Windows pointer. Keyboard shortcuts and fallback typing use desktop focus. Avoid competing input during a gesture.

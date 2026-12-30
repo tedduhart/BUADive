@@ -9,6 +9,7 @@ pub mod arabic;
 pub mod french;
 pub mod romanian;
 pub mod russian;
+pub mod spanish;
 pub mod steer;
 pub mod trace;
 

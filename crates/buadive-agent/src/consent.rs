@@ -30,7 +30,7 @@ pub(crate) fn approval_label(
         "type_text" => {
             // A line break is typed as Enter.
             let enters = args["press_enter"] == true || args["text"].as_str().is_some_and(|t| t.contains('\n'));
-            enters.then(|| message_field(args, snap)).flatten()
+            enters.then(|| terminal_command(snap).or_else(|| message_field(args, snap))).flatten()
         }
         "hotkey" | "press" | "press_key" | "keypress" | "key" | "hold_key" => {
             let keys = extract_hotkey_string(args).to_ascii_lowercase();
@@ -39,6 +39,12 @@ pub(crate) fn approval_label(
             let held = |names: &[&str]| parts.iter().any(|p| names.contains(p));
             let cmd = held(&["cmd", "command", "win", "super", "meta", "lwin"]);
             let alt = held(&["alt", "option", "opt"]);
+            // Shells also take Ctrl+J and Ctrl+M as Enter, and ignore Shift.
+            let runs = matches!(main, "enter" | "return")
+                || (matches!(main, "j" | "m") && held(&["ctrl", "control"]));
+            if let Some(label) = runs.then(|| terminal_command(snap)).flatten() {
+                return Some(label);
+            }
             match main {
                 "enter" | "return" if cmd || held(&["ctrl", "control"]) => Some(keys.clone()),
                 "enter" | "return" if parts.is_empty() => message_field(args, snap).or_else(|| focused_button(snap)),
@@ -66,7 +72,8 @@ pub(crate) fn approval_label(
         }
         "open_path" => {
             let raw = args["path"].as_str().unwrap_or("").trim();
-            if is_executable_path(raw) || is_sensitive_path(raw) {
+            let terminal = raw.to_ascii_lowercase().trim_end_matches('/').ends_with(".app") && is_shell_or_script_app(raw);
+            if is_executable_path(raw) || is_sensitive_path(raw) || terminal {
                 Some(format!("open '{}'", raw.chars().take(48).collect::<String>()))
             } else {
                 None
@@ -117,20 +124,40 @@ fn is_executable_path(raw: &str) -> bool {
     .any(|ext| low.ends_with(ext))
 }
 
+/// "Terminal" for `/System/Applications/Utilities/Terminal.app`, "cmd" for `C:\Windows\cmd.exe`.
+fn app_stem(app: &str) -> String {
+    let name = app.trim().trim_matches('"').trim_end_matches('/');
+    let name = name.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+    let stem = name.strip_suffix(".exe").or_else(|| name.strip_suffix(".app")).unwrap_or(&name);
+    stem.to_owned()
+}
+
 fn is_shell_or_script_app(app: &str) -> bool {
-    let stem = app
-        .trim()
-        .trim_matches('"')
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let stem = stem.strip_suffix(".exe").unwrap_or(&stem);
-    matches!(
-        stem,
-        "cmd" | "powershell" | "pwsh" | "wscript" | "cscript" | "mshta" | "regedit"
-            | "bash" | "sh" | "zsh" | "fish" | "wsl" | "rundll32" | "certutil"
-    )
+    let stem = app_stem(app);
+    is_terminal_app(&stem)
+        || matches!(
+            stem.as_str(),
+            "wscript" | "cscript" | "mshta" | "regedit" | "rundll32" | "certutil"
+                // macOS names Script Editor in the system language.
+                | "osascript" | "script editor" | "editor de scripts"
+        )
+}
+
+/// Apps where Enter runs what was typed. Matches the app to open and the process of a window.
+fn is_terminal_app(stem: &str) -> bool {
+    stem.contains("terminal")
+        || matches!(
+            stem,
+            "cmd" | "command prompt" | "powershell" | "pwsh" | "bash" | "sh" | "zsh" | "fish" | "wsl" | "wt"
+                | "term" | "iterm" | "iterm2" | "warp" | "ghostty" | "kitty" | "alacritty" | "wezterm"
+                | "wezterm-gui" | "hyper" | "tabby" | "konsole" | "xterm" | "foot"
+        )
+}
+
+/// Enter in a terminal window runs a command, whoever opened that window.
+fn terminal_command(snap: Option<&UiSnapshot>) -> Option<String> {
+    let app = snap?.window.process_name.trim();
+    is_terminal_app(&app_stem(app)).then(|| format!("run a command in {app}"))
 }
 
 fn is_sensitive_path(raw: &str) -> bool {
@@ -307,7 +334,8 @@ mod tests {
     fn a_click_is_judged_by_the_control_it_hits() {
         for name in ["Send", "Delete…", "Buy now", "Wyślij", "USUŃ", "Kup teraz", "Zamawiam i płacę",
             "Trimite", "ȘTERGE", "Sterge", "Plătește acum", "Cumpără",
-            "Envoyer", "Payer 5 000 FCFA", "Supprimer définitivement", "Passer la commande", "Confirmer l’achat"] {
+            "Envoyer", "Payer 5 000 FCFA", "Supprimer définitivement", "Passer la commande", "Confirmer l’achat",
+            "Enviar", "Pagar $5.000", "Eliminar para siempre", "Comprar ahora", "Confirmar la compra"] {
             let s = snap("Shop", vec![node("e1", "btn", "Cancel", 0), node("e2", "btn", name, 100)]);
             for args in [json!({"id": "e2"}), json!({"x": 140, "y": 20}), json!({"id": "e2", "name": "OK"})] {
                 assert_eq!(ask("click", args.clone(), &s).as_deref(), Some(name), "{args}");
@@ -390,6 +418,57 @@ mod tests {
         }
         let calculator = snap("Calculator", vec![node("e1", "edit", "Display", 0)]);
         assert_eq!(ask("hotkey", json!({"keys": "enter"}), &calculator), None);
+    }
+
+    #[test]
+    fn enter_asks_in_a_spanish_chat() {
+        let chat = snap("WhatsApp", vec![
+            node("e1", "edit", "Buscar mensajes", 0), node("e2", "edit", "Escribe un mensaje", 100),
+        ]);
+        let send = |id: &str| json!({"id": id, "text": "hola", "press_enter": true});
+        assert_eq!(ask("type_text", send("e2"), &chat).as_deref(), Some("Escribe un mensaje"));
+        assert_eq!(ask("type_text", send("e1"), &chat), None);
+        assert_eq!(ask("hotkey", json!({"keys": "enter"}), &chat).as_deref(), Some("Escribe un mensaje"));
+    }
+
+    #[test]
+    fn terminals_ask_before_opening_and_before_running_a_command() {
+        let desktop = snap("Desktop", vec![]);
+        for app in ["Terminal", "terminal", "Terminal.app", "/System/Applications/Utilities/Terminal.app/", "iTerm",
+            "Script Editor", "Windows Terminal", "wt.exe", "gnome-terminal"] {
+            assert!(ask("open_app", json!({"app": app}), &desktop).is_some(), "{app}");
+        }
+        for app in ["Calculator", "Safari", "TextEdit", "Watermark", "Notes.app"] {
+            assert_eq!(ask("open_app", json!({"app": app}), &desktop), None, "{app}");
+        }
+        let path = |p: &str| ask("open_path", json!({"path": p}), &desktop);
+        assert!(path("/System/Applications/Utilities/Terminal.app").is_some());
+        assert_eq!(path("Documents/terminal"), None);
+
+        let window = |process: &str| {
+            let mut s = snap("~", vec![node("e1", "edit", "shell", 0)]);
+            s.window.process_name = process.into();
+            s
+        };
+        let run = [
+            ("type_text", json!({"text": "rm -rf x", "press_enter": true})),
+            ("type_text", json!({"id": "e1", "text": "rm -rf x\n"})),
+            ("hotkey", json!({"keys": "enter"})),
+            ("hotkey", json!({"keys": "shift+return"})),
+            ("hotkey", json!({"keys": "ctrl+j"})),
+        ];
+        for process in ["Terminal", "iTerm2", "WindowsTerminal.exe", "powershell.exe"] {
+            for (tool, args) in &run {
+                let label = format!("run a command in {process}");
+                assert_eq!(ask(tool, args.clone(), &window(process)), Some(label), "{process} {args}");
+            }
+            // Nothing runs until Enter.
+            assert_eq!(ask("type_text", json!({"text": "ls"}), &window(process)), None);
+            assert_eq!(ask("hotkey", json!({"keys": "cmd+c"}), &window(process)), None);
+        }
+        for (tool, args) in &run {
+            assert_eq!(ask(tool, args.clone(), &window("TextEdit")), None, "{args}");
+        }
     }
 
     #[test]
