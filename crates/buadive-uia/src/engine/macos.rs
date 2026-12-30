@@ -526,6 +526,8 @@ struct Walk<'a> {
     deadline: Instant,
     /// The open pop-up menus are listed already, so don't list them again under their owner.
     popups_done: bool,
+    /// The address of the first page found, which holds any embedded ones.
+    page_url: Option<String>,
 }
 
 impl Walk<'_> {
@@ -581,6 +583,9 @@ impl Walk<'_> {
         }
         if leaf {
             return;
+        }
+        if raw.role == "AXWebArea" && !in_web && self.page_url.is_none() {
+            self.page_url = ax::url(&el);
         }
         let in_web = in_web || raw.role == "AXWebArea";
         for child in children(&el, &raw.role) {
@@ -788,6 +793,7 @@ impl Backend {
             visited: 0,
             deadline: Instant::now() + WALK_BUDGET,
             popups_done: false,
+            page_url: None,
         };
         walk.visit_menu_bar(&app, true);
         walk.visit_popups(&app, win.pid);
@@ -797,6 +803,7 @@ impl Backend {
             }
         }
         walk.visit_menu_bar(&app, false);
+        let page_host = walk.page_url.as_deref().and_then(crate::types::https_host).filter(|_| is_browser_process(&win.owner));
         let nodes = walk.nodes;
 
         let tabs = match &element {
@@ -805,7 +812,7 @@ impl Backend {
             }
             _ => Vec::new(),
         };
-        Ok(done(win.info(true), tabs, nodes))
+        Ok(UiSnapshot { page_host, ..done(win.info(true), tabs, nodes) })
     }
 
     pub fn query_focused(&mut self) -> Result<Option<UiNode>> {
@@ -848,6 +855,7 @@ impl Backend {
             visited: 0,
             deadline: Instant::now() + WALK_BUDGET,
             popups_done: false,
+            page_url: None,
         };
         for root in roots {
             walk.visit(root, clip, false, 0);

@@ -104,6 +104,12 @@ pub fn elements(el: &AXUIElement, name: &str) -> Vec<Element> {
         .unwrap_or_default()
 }
 
+/// The address of a web page.
+pub fn url(el: &AXUIElement) -> Option<String> {
+    let value = get(el, "AXURL")?;
+    value.downcast_ref::<objc2_core_foundation::CFURL>().map(|url| url.string().to_string())
+}
+
 /// The first element of a list, such as the menu of a menu bar entry.
 pub fn element_first(el: &AXUIElement, name: &str) -> Option<Element> {
     elements_capped(el, name, 1).into_iter().next()

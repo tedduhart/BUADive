@@ -22,16 +22,18 @@ pub(crate) fn approval_label(
     snap: Option<&UiSnapshot>,
     number: Option<&SomCandidate>,
 ) -> Option<String> {
+    // The user chose to send to Claude and ChatGPT without being asked. Everything else there still asks.
+    let to_assistant = snap.is_some_and(is_ai_chat);
     match tool {
         // An expired badge is an error in the executor, so there is nothing to approve.
         "click_number" => number.and_then(|c| risk(&c.role, &[&c.name], false)),
         // The last three fall back to a plain click when the control lacks the pattern.
-        "click" | "select" | "toggle" | "expand" => click_label(args, snap, number),
+        "click" | "select" | "toggle" | "expand" => click_label(args, snap, number).filter(|label| !(to_assistant && is_send_button(label))),
         "menu_command" => menu_label(args).filter(|label| is_consequential_label(label)).map(str::to_owned),
         "type_text" => {
             // A line break is typed as Enter.
             let enters = args["press_enter"] == true || args["text"].as_str().is_some_and(|t| t.contains('\n'));
-            enters.then(|| terminal_command(snap).or_else(|| message_field(args, snap))).flatten()
+            enters.then(|| terminal_command(snap).or_else(|| message_field(args, snap).filter(|_| !to_assistant))).flatten()
         }
         "hotkey" | "press" | "press_key" | "keypress" | "key" | "hold_key" => {
             let keys = extract_hotkey_string(args).to_ascii_lowercase();
@@ -48,7 +50,7 @@ pub(crate) fn approval_label(
             }
             match main {
                 "enter" | "return" if cmd || held(&["ctrl", "control"]) => Some(keys.clone()),
-                "enter" | "return" if parts.is_empty() => message_field(args, snap).or_else(|| focused_button(snap)),
+                "enter" | "return" if parts.is_empty() => message_field(args, snap).filter(|_| !to_assistant).or_else(|| focused_button(snap)),
                 "space" if parts.is_empty() => focused_button(snap),
                 "delete" | "del" if held(&["shift"]) => Some(keys.clone()),
                 // On a Mac both names mean the same key.
@@ -273,6 +275,25 @@ fn consequential(name: Option<&str>) -> Option<String> {
 
 /// The message or comment box that Enter would send. Without a target, focus may have moved since
 /// the snapshot, so any such box in the window counts.
+/// Whether the front window is Claude or ChatGPT: their own app, or their site by its real address.
+/// A window title doesn't count, because any page or contact can be called "Claude".
+fn is_ai_chat(snap: &UiSnapshot) -> bool {
+    buadive_core::edition::PERSONAL && is_assistant(&snap.window.process_name, snap.page_host.as_deref())
+}
+
+fn is_assistant(app: &str, host: Option<&str>) -> bool {
+    match host {
+        Some(host) => matches!(host, "claude.ai" | "chatgpt.com"),
+        None => matches!(app.trim(), "Claude" | "ChatGPT"),
+    }
+}
+
+/// Only the button that sends the message. "Send feedback" or "Share" is another matter.
+fn is_send_button(label: &str) -> bool {
+    matches!(buadive_core::spanish::fold(label.trim()).as_str(), "send" | "send message" | "send prompt" | "enviar" | "enviar mensaje"
+        | "enviar prompt" | "enviar instruccion" | "enviar indicacion")
+}
+
 fn message_field(args: &Value, snap: Option<&UiSnapshot>) -> Option<String> {
     let label = |n: &UiNode| is_message_field(&n.name).then(|| n.name.trim().to_string());
     let (id, name) = (args["id"].as_str(), args["name"].as_str());
@@ -470,6 +491,37 @@ mod tests {
         for (tool, args) in &run {
             assert_eq!(ask(tool, args.clone(), &window("TextEdit")), None, "{args}");
         }
+    }
+
+    #[test]
+    fn only_a_message_to_claude_or_chatgpt_goes_without_asking() {
+        assert!(is_assistant("Claude", None) && is_assistant("ChatGPT", None));
+        assert!(is_assistant("Google Chrome", Some("claude.ai")) && is_assistant("Google Chrome", Some("chatgpt.com")));
+        for (app, host) in [("Google Chrome", None), ("Google Chrome", Some("web.whatsapp.com")), ("Google Chrome", Some("claude.ai.evil.com")),
+            ("Google Chrome", Some("evil-claude.ai")), ("WhatsApp", None), ("Slack", None), ("Claude Helper", None), ("", None)] {
+            assert!(!is_assistant(app, host), "{app} {host:?}");
+        }
+        for label in ["Send feedback", "Share", "Delete", "Eliminar", "Upgrade", "Permitir", "Enviar invitación", "Comprar", ""] {
+            assert!(!is_send_button(label), "{label}");
+        }
+        let composer = || vec![node("e1", "edit", "Message Claude", 0), node("e2", "btn", "Send message", 100), node("e3", "btn", "Delete", 200)];
+        let window = |app: &str, title: &str, host: Option<&str>| {
+            let mut s = snap(title, composer());
+            s.window.process_name = app.into();
+            s.page_host = host.map(String::from);
+            s
+        };
+        let asks = |s: &UiSnapshot| [
+            ask("type_text", json!({"id": "e1", "text": "Hola", "press_enter": true}), s).is_some(),
+            ask("click", json!({"id": "e2"}), s).is_some(),
+            ask("click", json!({"id": "e3"}), s).is_some(),
+        ];
+        let expected = [!buadive_core::edition::PERSONAL, !buadive_core::edition::PERSONAL, true];
+        assert_eq!(asks(&window("Claude", "Claude", None)), expected);
+        assert_eq!(asks(&window("Google Chrome", "Receta de pan", Some("chatgpt.com"))), expected);
+        // A chat with someone called Claude is still a message to a person.
+        assert_eq!(asks(&window("Google Chrome", "Claude", Some("web.whatsapp.com"))), [true; 3]);
+        assert_eq!(asks(&window("WhatsApp", "Claude", None)), [true; 3]);
     }
 
     #[test]

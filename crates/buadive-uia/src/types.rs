@@ -253,6 +253,27 @@ pub struct UiSnapshot {
     /// True when the foreground window matched `[privacy] excluded_apps` and was withheld.
     #[serde(default)]
     pub is_excluded_window: bool,
+    /// The site that the front browser tab really is on, such as "claude.ai". Never taken from its title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_host: Option<String>,
+}
+
+/// "claude.ai" for "https://claude.ai/chat/1". Only for https, and never fooled by a name before an "@".
+pub fn https_host(url: &str) -> Option<String> {
+    let rest = url.trim().strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#', '\\']).next()?;
+    let plain = !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
+    plain.then(|| host.to_ascii_lowercase())
+}
+
+#[test]
+fn a_host_is_only_what_the_address_says() {
+    assert_eq!(https_host("https://claude.ai/chat/1?q=2").as_deref(), Some("claude.ai"));
+    assert_eq!(https_host("https://ChatGPT.com").as_deref(), Some("chatgpt.com"));
+    assert_eq!(https_host("https://claude.ai.evil.com/").as_deref(), Some("claude.ai.evil.com"));
+    for url in ["http://claude.ai/", "https://claude.ai@evil.com/", "https://claude.ai:8443/", "https://evil.com\\claude.ai", "file:///claude.ai", ""] {
+        assert_ne!(https_host(url).as_deref(), Some("claude.ai"), "{url}");
+    }
 }
 
 impl UiSnapshot {
