@@ -92,6 +92,9 @@ fn find_window(id: isize) -> Option<ScreenWindow> {
         .find(|w| w.id == id as isize)
 }
 
+/// Right-click menus and the menus of pop-up buttons, each in a window of its own.
+const POPUP_MENU_LAYER: i32 = 101;
+
 /// Normal, floating and modal windows. Excludes the Dock, menu bar and other system layers.
 fn is_app_layer(layer: i32) -> bool {
     (0..=8).contains(&layer)
@@ -148,7 +151,6 @@ pub fn window_pid(hwnd: isize) -> Option<i32> {
 
 /// `(window, pid)` of the topmost app window or open menu at a point, ignoring our own overlays.
 pub fn window_at(x: i32, y: i32) -> Option<(isize, i32)> {
-    const POPUP_MENU_LAYER: i32 = 101;
     let own = std::process::id() as i32;
     on_screen()
         .into_iter()
@@ -418,6 +420,8 @@ struct Walk<'a> {
     max_nodes: usize,
     visited: usize,
     deadline: Instant,
+    /// The open pop-up menus are listed already, so don't list them again under their owner.
+    popups_done: bool,
 }
 
 impl Walk<'_> {
@@ -438,6 +442,9 @@ impl Walk<'_> {
         self.visited += 1;
         let Some(raw) = Raw::read(&el, self.attributes) else { return };
         let mut clip = clip;
+        if raw.role == "AXMenu" && self.popups_done && !in_web {
+            return;
+        }
         if raw.role == "AXMenu" {
             clip = Rect::default(); // Open menus may extend past their window.
         }
@@ -477,6 +484,35 @@ impl Walk<'_> {
         }
     }
 
+    /// Lists the open right-click menus. They hang from whatever was clicked, often from a table or
+    /// an outline, where only the visible rows are read. So start from what is on the screen.
+    fn visit_popups(&mut self, app: &AXUIElement, pid: i32) {
+        let popups: Vec<Rect> = on_screen().into_iter()
+            .filter(|w| w.pid == pid && w.layer == POPUP_MENU_LAYER).map(|w| w.rect).take(4).collect();
+        let mut seen: Vec<Element> = Vec::new();
+        for rect in popups {
+            let (x, height) = (rect.center().0, rect.height());
+            // A separator or the edge of the menu may not answer.
+            let Some(hit) = [2, 3, 1].into_iter().find_map(|part| {
+                ax::element_at(app, x, rect.top + height * part / 4).filter(|el| is_menu(el))
+            }) else { continue };
+            let mut root = hit;
+            for _ in 0..12 {
+                let Some(parent) = ax::element(&root, "AXParent").filter(|el| is_menu(el)) else { break };
+                root = parent;
+            }
+            // The menu bar lists its own.
+            let from_bar = ax::element(&root, "AXParent")
+                .and_then(|el| ax::text(&el, "AXRole")).is_some_and(|role| role == "AXMenuBarItem");
+            if from_bar || seen.contains(&root) {
+                continue;
+            }
+            seen.push(root.clone());
+            self.visit(root, Rect::default(), false, 0);
+        }
+        self.popups_done = !seen.is_empty();
+    }
+
     fn visit_menu_bar(&mut self, app: &AXUIElement, open_only: bool) {
         let Some(bar) = ax::element(app, "AXMenuBar") else { return };
         // The first entry is the system-wide Apple menu.
@@ -505,6 +541,10 @@ impl Walk<'_> {
             self.nodes.push(node);
         }
     }
+}
+
+fn is_menu(el: &AXUIElement) -> bool {
+    ax::text(el, "AXRole").is_some_and(|role| matches!(role.as_str(), "AXMenu" | "AXMenuItem"))
 }
 
 fn children(el: &AXUIElement, role: &str) -> Vec<Element> {
@@ -585,8 +625,10 @@ impl Backend {
             max_nodes,
             visited: 0,
             deadline: Instant::now() + WALK_BUDGET,
+            popups_done: false,
         };
         walk.visit_menu_bar(&app, true);
+        walk.visit_popups(&app, win.pid);
         if let Some(el) = &element {
             for child in children(el, "AXWindow") {
                 walk.visit(child, win.rect, false, 0);
@@ -643,6 +685,7 @@ impl Backend {
             max_nodes: MAX_VISITED,
             visited: 0,
             deadline: Instant::now() + WALK_BUDGET,
+            popups_done: false,
         };
         for root in roots {
             walk.visit(root, clip, false, 0);

@@ -87,6 +87,16 @@ pub fn element(el: &AXUIElement, name: &str) -> Option<Element> {
     as_element(get(el, name)?)
 }
 
+/// The innermost element of `app` at a point on the screen.
+pub fn element_at(app: &AXUIElement, x: i32, y: i32) -> Option<Element> {
+    let mut out: *const AXUIElement = std::ptr::null();
+    let err = unsafe { app.copy_element_at_position(x as f32, y as f32, NonNull::from(&mut out)) };
+    if err != AXError::Success {
+        return None;
+    }
+    NonNull::new(out.cast_mut()).map(|p| unsafe { CFRetained::from_raw(p) })
+}
+
 pub fn elements(el: &AXUIElement, name: &str) -> Vec<Element> {
     get(el, name)
         .and_then(|v| v.downcast::<CFArray>().ok())

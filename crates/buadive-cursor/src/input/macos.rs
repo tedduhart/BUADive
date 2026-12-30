@@ -239,10 +239,18 @@ pub fn window_tap(window: isize, x: i32, y: i32) -> Result<()> {
 /// Clicks at `(x, y)`, then returns the pointer to where the user left it.
 pub fn mouse_click(window: isize, x: i32, y: i32, right: bool, double: bool) -> Result<()> {
     check_target(window, x, y)?;
-    focus_if_given(window);
+    // Raising the window behind an open menu would close the menu.
+    let on_menu = window != 0 && buadive_uia::window_at(x, y).is_some_and(|(id, _)| id != window);
+    if !on_menu {
+        focus_if_given(window);
+    }
     let _restore = RestorePointer::new();
     let (cg, down, up, _) = if right { MouseButton::Right } else { MouseButton::Left }.events();
     move_to(x, y)?;
+    if on_menu {
+        // A menu chooses the item that it highlighted, and it highlights after the pointer moves.
+        pause(60);
+    }
     for click in 1..=if double { 2 } else { 1 } {
         mouse(down, cg, x, y, click, CGEventFlags(0))?;
         pause(8);

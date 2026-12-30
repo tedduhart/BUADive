@@ -341,7 +341,9 @@ const SYSTEM_ON_MAC: &[(&str, &str)] = &[
 ];
 
 const MAC_RULES: &str = r#"
-- MACOS RULES: Use Mac shortcuts (cmd+c, cmd+v, cmd+tab, cmd+w, cmd+q, cmd+space). `ctrl` and `option` are separate keys. `menu` nodes at the end of the DOM are the app's menu bar: click one to open it, then click the item. There is no MS Paint, so draw in Excalidraw unless the user names another app. Minimized windows are not listed: `open_app` brings them back. Blender keeps the ctrl and alt shortcuts described above (alt is the option key)."#;
+- MACOS RULES: Use Mac shortcuts (cmd+c, cmd+v, cmd+tab, cmd+w, cmd+q, cmd+space). `ctrl` and `option` are separate keys. `menu` nodes at the end of the DOM are the app's menu bar: click one to open it, then click the item. There is no MS Paint, so draw in Excalidraw unless the user names another app. Minimized windows are not listed: `open_app` brings them back. Blender keeps the ctrl and alt shortcuts described above (alt is the option key).
+- ANOTHER WAY BEFORE GIVING UP: When an action ran but the result is not there, wait a second and look again, because counters and lists update late. If it is still missing, don't repeat it a second time in the same way. Use another route to the same result: the app's menu bar, its keyboard shortcut, a toolbar button, or select all the items and apply the command to them. Tell the user to do it by hand only after two different routes failed.
+- OUTLOOK: To mark a whole folder as read in the Outlook app for Mac, select the folder and press cmd+option+t. In Outlook on the web, use the folder's "Mark all as read" and accept its confirmation if one appears. If unread messages remain, open the folder, turn on the Unread filter, select all of them with the checkbox above the list and choose Read. Unread counters of other folders are not part of the request."#;
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {

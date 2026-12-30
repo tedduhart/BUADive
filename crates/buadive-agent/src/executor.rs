@@ -100,6 +100,16 @@ pub struct ToolExecutor {
     pub uia_signal: Option<UiaChangeSignal>,
     pub numbers: Arc<crate::numbers::NumberOverlayStore>,
     pub(crate) last_shot: Arc<parking_lot::Mutex<Option<ShotTransform>>>,
+    /// The menu item pressed last, to try another way when it is chosen again.
+    menu_press: Arc<parking_lot::Mutex<Option<(String, std::time::Instant)>>>,
+}
+
+/// Records that a menu item is being chosen. True when it was chosen moments ago, which means that
+/// the first press reported success and changed nothing.
+fn chosen_again(last: &mut Option<(String, std::time::Instant)>, name: &str, now: std::time::Instant) -> bool {
+    let again = last.as_ref().is_some_and(|(seen, at)| seen == name && now.duration_since(*at).as_secs() < 90);
+    *last = (!again).then(|| (name.to_owned(), now));
+    again
 }
 
 /// Linux only moves the overlay for an action with an actual screen target.
@@ -248,6 +258,7 @@ impl ToolExecutor {
             uia_signal: None,
             numbers: Arc::new(crate::numbers::NumberOverlayStore::new()),
             last_shot: Arc::new(parking_lot::Mutex::new(None)),
+            menu_press: Default::default(),
         }
     }
 
@@ -1140,7 +1151,11 @@ impl ToolExecutor {
                         s.window.process_name.eq_ignore_ascii_case("explorer.exe")
                             && matches!(node.role.as_str(), "item" | "edit" | "group")
                     });
+                    // macOS reports a successful press even when the menu item ignored it.
+                    let press_failed = cfg!(target_os = "macos") && node.layer == Some(buadive_uia::UiLayer::Menu)
+                        && chosen_again(&mut self.menu_press.lock(), &node.name, std::time::Instant::now());
                     let prefer_hw_click = double
+                        || press_failed
                         || right
                         || (!independent && is_explorer_file_item)
                         || !independent && last_snap.is_some_and(|s| {
@@ -4904,6 +4919,19 @@ mod tests {
         let executor = super::ToolExecutor::new(uia, None, buadive_cursor::AppCatalog::new_indexed());
         let result = executor.execute("inspect", &serde_json::json!({}), None, &Default::default()).await;
         assert!(result.err().unwrap().to_string().contains("Accessibility permission is off"));
+    }
+
+    #[test]
+    fn a_menu_item_chosen_twice_is_clicked_the_second_time() {
+        let start = std::time::Instant::now();
+        let after = |secs| start + std::time::Duration::from_secs(secs);
+        let mut last = None;
+        assert!(!chosen_again(&mut last, "Mark all as read", start));
+        assert!(chosen_again(&mut last, "Mark all as read", after(8)));
+        // The next one starts over, so the two ways take turns.
+        assert!(!chosen_again(&mut last, "Mark all as read", after(16)));
+        assert!(!chosen_again(&mut last, "Archive", after(20)));
+        assert!(!chosen_again(&mut last, "Archive", after(200)));
     }
 
     #[test]
