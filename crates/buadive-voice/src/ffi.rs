@@ -8,6 +8,7 @@ pub const TRANSCRIBE_OK: c_int = 0;
 pub const TRANSCRIBE_ERR_OUTPUT_REPETITION: c_int = 19;
 pub const TRANSCRIBE_BACKEND_AUTO: c_int = 0;
 pub const TRANSCRIBE_BACKEND_CPU: c_int = 1;
+pub const TRANSCRIBE_BACKEND_METAL: c_int = 2;
 pub const TRANSCRIBE_BACKEND_VULKAN: c_int = 3;
 
 pub const TRANSCRIBE_ABI_MODEL_LOAD_PARAMS: c_int = 0;
@@ -229,12 +230,8 @@ impl SttModelFamily {
         }
     }
 
-    fn uses_cohere_tail(self) -> bool {
-        cfg!(target_os = "linux") && self == Self::CohereTranscribe2
-    }
-
-    /// Cohere on Linux, Parakeet Ultra and Qwen3 wait for at least 1.5x as much new audio as the previous
-    /// decode took, so synchronous partials don't build up a backlog on slower CPUs.
+    /// Cohere, Parakeet Ultra and Qwen3 wait for at least 1.5x as much new audio as the previous decode
+    /// took, so synchronous partials don't build up a backlog on slower CPUs or with the full Cohere model.
     fn decode_cadence(self, window_len: usize, last_decode: Duration) -> usize {
         let base = if window_len <= 48_000 {
             6_720 // 420ms @ 16kHz
@@ -243,7 +240,7 @@ impl SttModelFamily {
         } else {
             16_000 // 1000ms @ 16kHz
         };
-        if matches!(self, Self::ParakeetUltra | Self::Qwen3Asr | Self::WhisperUrdu) || self.uses_cohere_tail() {
+        if matches!(self, Self::CohereTranscribe2 | Self::ParakeetUltra | Self::Qwen3Asr | Self::WhisperUrdu) {
             base.max((last_decode.as_secs_f64() * 1.5 * 16_000.0) as usize)
         } else {
             base
@@ -457,6 +454,19 @@ pub struct TranscribeEngine {
 // TranscribeEngine owns its session pointer exclusively and is accessed from a single voice worker thread.
 unsafe impl Send for TranscribeEngine {}
 
+/// Backends to try in order. The full Cohere model is too slow for live text on a CPU, so a Mac runs
+/// it on the GPU. Metal comes with the voice pack. The small models stay on the CPU, where they are tested.
+fn backends(on_mac: bool, use_vulkan: bool, model_path: &Path) -> &'static [c_int] {
+    let full_cohere = buadive_core::SpeechModel::from_path(&model_path.to_string_lossy()) == buadive_core::SpeechModel::Cohere2;
+    if use_vulkan {
+        &[TRANSCRIBE_BACKEND_VULKAN]
+    } else if on_mac && full_cohere {
+        &[TRANSCRIBE_BACKEND_METAL, TRANSCRIBE_BACKEND_CPU]
+    } else {
+        &[TRANSCRIBE_BACKEND_CPU]
+    }
+}
+
 fn pinned_cohere_language(cfg: &buadive_core::VoiceConfig) -> Option<&'static CStr> {
     if cfg.cohere_spanish {
         Some(c"es")
@@ -560,19 +570,23 @@ impl TranscribeEngine {
 
             let mut load_params = std::mem::zeroed::<TranscribeModelLoadParams>();
             fn_load_init(&mut load_params);
-            load_params.backend = if use_vulkan {
-                TRANSCRIBE_BACKEND_VULKAN
-            } else {
-                TRANSCRIBE_BACKEND_CPU
-            };
-
             let mut sess_params = std::mem::zeroed::<TranscribeSessionParams>();
             fn_sess_init(&mut sess_params);
             sess_params.n_threads = n_threads.clamp(1, 16);
 
             let model_c = CString::new(model_path.to_string_lossy().as_ref())?;
             let mut session: *mut c_void = std::ptr::null_mut();
-            let rc = fn_open(model_c.as_ptr(), &load_params, &sess_params, &mut session);
+            let mut rc = TRANSCRIBE_OK;
+            for &backend in backends(cfg!(target_os = "macos"), use_vulkan, model_path) {
+                load_params.backend = backend;
+                session = std::ptr::null_mut();
+                rc = fn_open(model_c.as_ptr(), &load_params, &sess_params, &mut session);
+                if rc == TRANSCRIBE_OK && !session.is_null() {
+                    tracing::info!("Speech model {} runs on backend {backend}", model_path.display());
+                    break;
+                }
+                tracing::warn!("Speech backend {backend} unavailable: {}", status_to_str(fn_status_string, rc));
+            }
             if rc != TRANSCRIBE_OK || session.is_null() {
                 let err = status_to_str(fn_status_string, rc);
                 return Err(anyhow!(
@@ -1037,6 +1051,16 @@ mod tests {
     }
 
     #[test]
+    fn only_the_full_cohere_model_runs_on_the_gpu_of_a_mac() {
+        let (full, nano) = (Path::new("models/cohere-transcribe-2.0-Q4_K_M.gguf"), Path::new("models/cohere-transcribe-2.0-nano-Q4_K_M.gguf"));
+        assert_eq!(backends(true, false, full), [TRANSCRIBE_BACKEND_METAL, TRANSCRIBE_BACKEND_CPU]);
+        for (on_mac, path) in [(true, nano), (false, full), (false, nano)] {
+            assert_eq!(backends(on_mac, false, path), [TRANSCRIBE_BACKEND_CPU], "{on_mac} {path:?}");
+        }
+        assert_eq!(backends(false, true, full), [TRANSCRIBE_BACKEND_VULKAN]);
+    }
+
+    #[test]
     fn a_pinned_language_only_changes_cohere() {
         let mut cfg = buadive_core::VoiceConfig::default();
         assert_eq!(pinned_cohere_language(&cfg), None);
@@ -1069,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn adaptive_cadence_applies_to_qwen3_parakeet_ultra_and_linux_cohere() {
+    fn adaptive_cadence_applies_to_the_slower_models() {
         let (fast, slow) = (Duration::from_millis(100), Duration::from_secs(1));
         for family in [SttModelFamily::Qwen3Asr, SttModelFamily::CohereTranscribe2, SttModelFamily::MoonshineStreaming] {
             for (window, expected) in [(48_000, 6_720), (80_000, 11_200), (80_001, 16_000)] {
@@ -1078,8 +1102,7 @@ mod tests {
         }
         assert_eq!(SttModelFamily::Qwen3Asr.decode_cadence(48_000, slow), 24_000);
         assert_eq!(SttModelFamily::ParakeetUltra.decode_cadence(48_000, slow), 24_000);
-        let cohere = if cfg!(target_os = "linux") { 24_000 } else { 6_720 };
-        assert_eq!(SttModelFamily::CohereTranscribe2.decode_cadence(48_000, slow), cohere);
+        assert_eq!(SttModelFamily::CohereTranscribe2.decode_cadence(48_000, slow), 24_000);
         assert_eq!(SttModelFamily::MoonshineStreaming.decode_cadence(48_000, slow), 6_720);
     }
 

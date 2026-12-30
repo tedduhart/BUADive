@@ -7,6 +7,7 @@ pub(super) fn speech_label(model: SpeechModel) -> &'static str {
 pub(super) fn speech_help(model: SpeechModel) -> &'static str {
     match model {
         SpeechModel::Cohere2Nano => "Recommended main model · 14 languages, runs locally",
+        SpeechModel::Cohere2 => "Most accurate, also with noise · 14 languages, runs locally, needs about 2 GB of memory",
         SpeechModel::GigaAm => "Russian + English, runs locally",
         SpeechModel::Qwen3Asr => "Indonesian + English, runs locally",
         SpeechModel::WhisperUrdu => "Urdu (Pakistan), runs locally",

@@ -872,7 +872,7 @@ impl CompanionState {
             || self.voice_ui.backend_label.contains("0.6.");
         let runtime_ready = dll_path.is_file()
             && vad_path.is_file()
-            && (model != SpeechModel::Cohere2Nano || dll_supports_cohere2);
+            && (!model.is_cohere() || dll_supports_cohere2);
         self.installing = Some(0);
         self.setup_error = None;
         deps.runtime.spawn(async move {

@@ -99,7 +99,7 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                     k,
                 )
             }))
-            .children((s.speech_model == SpeechModel::Cohere2Nano).then(|| {
+            .children(s.speech_model.is_cohere().then(|| {
                 toggle_row(
                     "Spanish speech (Español)",
                     "Use Spanish for speech recognition. Turn off to detect the language automatically.",
@@ -117,7 +117,7 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                     k,
                 )
             }))
-            .children((s.speech_model == SpeechModel::Cohere2Nano).then(|| {
+            .children(s.speech_model.is_cohere().then(|| {
                 toggle_row(
                     "Vietnamese speech (Tiếng Việt)",
                     "Use Vietnamese for speech recognition. Turn off to detect the language automatically.",
@@ -135,6 +135,20 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                     k,
                 )
             }))
+            .child(toggle_row(
+                "Wait until I finish speaking",
+                "Starts after your sentence ends, so early wrong guesses never reach the model. Turn on in noisy rooms.",
+                s.cfg_snapshot.voice.wait_for_end,
+                "sw-wait-for-end",
+                |s: &mut CompanionState| {
+                    s.cfg_snapshot.voice.wait_for_end = !s.cfg_snapshot.voice.wait_for_end;
+                    s.commit_config(true);
+                    if let Some(ref deps) = s.deps {
+                        deps.voice.reload(s.cfg_snapshot.voice.clone());
+                    }
+                },
+                k,
+            ))
             .child(toggle_row(
                 "Listen on startup",
                 "The shortcut toggles listening. Stop cancels the task.",

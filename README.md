@@ -165,7 +165,7 @@ Pick **Cohere Transcribe 2 Nano** or **Romanian + 24 European** under **Speech r
 
 ### Use it with Spanish apps
 
-Buttons such as “Enviar”, “Eliminar”, “Pagar” and “Finalizar compra” ask for confirmation, and so does Enter in a box such as “Escribe un mensaje”. To talk to it, select **Cohere Transcribe 2 Nano** in **Settings → Voice** and turn on **Spanish speech (Español)**, or short phrases may be transcribed in another language. There are no local Spanish voice commands yet, so press **Esc** to stop a task. The provider receives your original words.
+Buttons such as “Enviar”, “Eliminar”, “Pagar” and “Finalizar compra” ask for confirmation, and so does Enter in a box such as “Escribe un mensaje”. To talk to it, select **Cohere Transcribe 2 Nano** in **Settings → Voice** and turn on **Spanish speech (Español)**, or short phrases may be transcribed in another language. In a noisy room pick **Cohere Transcribe 2 (14 languages, most accurate)** instead (1.3 GB). It runs on the GPU of a Mac and needs about 2 GB of memory. If it acts on words you didn't say, turn on **Wait until I finish speaking**. There are no local Spanish voice commands yet, so press **Esc** to stop a task. The provider receives your original words.
 
 ### Speak Arabic
 

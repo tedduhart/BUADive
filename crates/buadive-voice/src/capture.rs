@@ -469,6 +469,7 @@ fn run_with_config(
                     cfg.wake_on_hey_dive,
                     pcm_rx,
                     cfg.contextual_correction,
+                    cfg.wait_for_end,
                     corrector,
                     &speaker_verifier,
                     speech_guard,
@@ -752,6 +753,7 @@ fn run_continuous_listening(
     wake_enabled: bool,
     pcm_rx: &mpsc::Receiver<Vec<f32>>,
     contextual_correction: bool,
+    wait_for_end: bool,
     corrector: &ContextSpeechCorrector,
     speaker_verifier: &SpeakerVerifier,
     speech_guard: &SpeechFeedbackGuard,
@@ -952,7 +954,8 @@ fn run_continuous_listening(
 
                     let confirming = confirm_intercept.load(Ordering::Relaxed);
                     let stop = !confirming && is_immediate_stop(&last_partial);
-                    let blocked = confirming || stop || speech_guard.is_likely_self_echo(&last_partial, false)
+                    // "Stop" and spoken answers still act at once. The final transcript starts the task.
+                    let blocked = confirming || stop || wait_for_end || speech_guard.is_likely_self_echo(&last_partial, false)
                         || speech_epoch != hub.cancel_epoch();
                     #[cfg(target_os = "linux")]
                     let steering = partials.on_partial(ui, steerer, &previous, trimmed, PartialFrame {
@@ -1380,6 +1383,15 @@ impl Drop for PartialCapture<'_> {
     fn drop(&mut self) {
         self.finish();
     }
+}
+
+#[test]
+fn a_sentence_without_early_guesses_arrives_whole() {
+    let mut steerer = IncrementalWordSteerer::new(3);
+    let heard = "Abre la calculadora.";
+    let event = final_event(steerer.finalize_utterance(heard).unwrap());
+    assert!(event.is_final && !steerer.has_started());
+    assert_eq!((event.text.as_str(), event.signal), (heard, SteerSignal::Speech));
 }
 
 #[cfg(target_os = "linux")]

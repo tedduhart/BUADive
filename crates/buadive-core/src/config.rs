@@ -287,6 +287,9 @@ pub struct VoiceConfig {
     /// The same for Spanish. Settings turns one off when the other goes on.
     #[serde(default)]
     pub cohere_spanish: bool,
+    /// Send only finished sentences to the agent. Early guesses are often wrong, above all with noise.
+    #[serde(default)]
+    pub wait_for_end: bool,
     /// Write what Parakeet Ultra hears with Romanian letters. It picks an alphabet by itself, even Cyrillic.
     #[serde(default)]
     pub romanian_speech: bool,
@@ -323,7 +326,10 @@ fn default_voice_paths() -> [String; 3] {
     let file = |name: &str| pack.join(name).to_string_lossy().into_owned();
     [
         file(crate::paths::TRANSCRIBE_LIB),
-        find_moonshine_medium().unwrap_or_else(|| file("moonshine-streaming-medium-Q8_0.gguf")),
+        // Moonshine only understands English, so a new install starts with Cohere.
+        find_cohere_2_nano()
+            .or_else(find_moonshine_medium)
+            .unwrap_or_else(|| file("cohere-transcribe-2.0-nano-Q4_K_M.gguf")),
         file("silero_vad.onnx"),
     ]
 }
@@ -383,6 +389,7 @@ impl Default for VoiceConfig {
             stt_model_path,
             cohere_vietnamese: false,
             cohere_spanish: false,
+            wait_for_end: false,
             romanian_speech: false,
             vad_model_path,
             steer_word_stride: 3,
@@ -403,6 +410,8 @@ impl Default for VoiceConfig {
 pub enum SpeechModel {
     #[default]
     Cohere2Nano,
+    /// The full model: slower to load and larger, but far more accurate in noise.
+    Cohere2,
     Moonshine,
     GigaAm,
     Qwen3Asr,
@@ -411,8 +420,9 @@ pub enum SpeechModel {
 }
 
 impl SpeechModel {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Cohere2Nano,
+        Self::Cohere2,
         Self::Moonshine,
         Self::GigaAm,
         Self::Qwen3Asr,
@@ -420,8 +430,9 @@ impl SpeechModel {
         Self::ParakeetUltra,
     ];
     /// Active speech models shown prominently in Voice settings (Cohere 2 Nano is the primary default).
-    pub const PRIMARY: [Self; 5] = [
+    pub const PRIMARY: [Self; 6] = [
         Self::Cohere2Nano,
+        Self::Cohere2,
         Self::GigaAm,
         Self::Qwen3Asr,
         Self::WhisperUrdu,
@@ -434,10 +445,17 @@ impl SpeechModel {
         matches!(self, Self::Moonshine)
     }
 
+    /// Both sizes hear the same languages and accept a pinned one.
+    pub fn is_cohere(self) -> bool {
+        matches!(self, Self::Cohere2Nano | Self::Cohere2)
+    }
+
     pub fn from_path(path: &str) -> Self {
         let name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_ascii_lowercase();
         if name.eq_ignore_ascii_case(Self::WhisperUrdu.file_name()) {
             Self::WhisperUrdu
+        } else if name.eq_ignore_ascii_case(Self::Cohere2.file_name()) {
+            Self::Cohere2
         } else if name.contains("cohere") {
             Self::Cohere2Nano
         } else if name.contains("gigaam") {
@@ -456,6 +474,7 @@ impl SpeechModel {
     pub fn label(self) -> &'static str {
         match self {
             Self::Cohere2Nano => "Cohere Transcribe 2 Nano",
+            Self::Cohere2 => "Cohere Transcribe 2",
             Self::Moonshine => "Moonshine Medium",
             Self::GigaAm => "GigaAM v4",
             Self::Qwen3Asr => "Qwen3-ASR",
@@ -466,7 +485,7 @@ impl SpeechModel {
 
     pub fn language_summary(self) -> &'static str {
         match self {
-            Self::Cohere2Nano => "14 languages",
+            Self::Cohere2Nano | Self::Cohere2 => "14 languages",
             Self::Moonshine => "English",
             Self::GigaAm => "Russian + English",
             Self::Qwen3Asr => "Indonesian + English",
@@ -478,6 +497,7 @@ impl SpeechModel {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Cohere2Nano => "Cohere Transcribe 2 Nano (14 languages)",
+            Self::Cohere2 => "Cohere Transcribe 2 (14 languages, most accurate)",
             Self::Moonshine => "Moonshine Medium (English)",
             Self::GigaAm => "GigaAM v4 (Russian + English)",
             Self::Qwen3Asr => "Qwen3-ASR (Indonesian + English)",
@@ -489,6 +509,7 @@ impl SpeechModel {
     pub fn languages(self) -> &'static str {
         match self {
             Self::Cohere2Nano => "Cohere 2 (14 lang)",
+            Self::Cohere2 => "Cohere 2 full (14 lang)",
             Self::Moonshine => "Moonshine (EN)",
             Self::GigaAm => "GigaAM (RU+EN)",
             Self::Qwen3Asr => "Qwen3 (ID+EN)",
@@ -499,7 +520,7 @@ impl SpeechModel {
 
     pub fn quant_label(self) -> &'static str {
         match self {
-            Self::Cohere2Nano | Self::Qwen3Asr | Self::ParakeetUltra => "Q4_K_M",
+            Self::Cohere2Nano | Self::Cohere2 | Self::Qwen3Asr | Self::ParakeetUltra => "Q4_K_M",
             Self::WhisperUrdu => "Q5_K_M",
             Self::Moonshine | Self::GigaAm => "Q8_0",
         }
@@ -508,6 +529,7 @@ impl SpeechModel {
     pub fn file_name(self) -> &'static str {
         match self {
             Self::Cohere2Nano => "cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+            Self::Cohere2 => "cohere-transcribe-2.0-Q4_K_M.gguf",
             Self::Moonshine => "moonshine-streaming-medium-Q8_0.gguf",
             Self::GigaAm => "gigaam-v4-e2e-rnnt-Q8_0.gguf",
             Self::Qwen3Asr => "Qwen3-ASR-0.6B-Q4_K_M.gguf",
@@ -520,7 +542,7 @@ impl SpeechModel {
         match self {
             Self::Cohere2Nano => find_cohere_2_nano(),
             Self::Moonshine => find_moonshine_medium(),
-            Self::GigaAm | Self::Qwen3Asr | Self::WhisperUrdu | Self::ParakeetUltra => {
+            Self::Cohere2 | Self::GigaAm | Self::Qwen3Asr | Self::WhisperUrdu | Self::ParakeetUltra => {
                 let base = crate::paths::local_data_root()?.join("BUADive-Computer");
                 ["models", "voice-0.6"]
                     .iter()
@@ -1132,17 +1154,18 @@ mod tests {
     }
 
     #[test]
-    fn pinned_cohere_languages_are_opt_in_and_persist() {
+    fn speech_options_are_opt_in_and_persist() {
         let mut saved = serde_json::to_value(VoiceConfig::default()).unwrap();
-        for key in ["cohere_vietnamese", "cohere_spanish"] {
+        for key in ["cohere_vietnamese", "cohere_spanish", "wait_for_end"] {
             assert_eq!(saved[key], false);
             saved.as_object_mut().unwrap().remove(key);
         }
         let mut voice: VoiceConfig = serde_json::from_value(saved).unwrap();
-        assert!(!voice.cohere_vietnamese && !voice.cohere_spanish);
+        assert!(!voice.cohere_vietnamese && !voice.cohere_spanish && !voice.wait_for_end);
         voice.cohere_spanish = true;
+        voice.wait_for_end = true;
         let loaded: VoiceConfig = serde_json::from_value(serde_json::to_value(voice).unwrap()).unwrap();
-        assert!(loaded.cohere_spanish && !loaded.cohere_vietnamese);
+        assert!(loaded.cohere_spanish && loaded.wait_for_end && !loaded.cohere_vietnamese);
     }
 
     #[test]
