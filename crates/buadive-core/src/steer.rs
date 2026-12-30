@@ -490,6 +490,7 @@ pub struct SteeringHub {
     intent_generation: Arc<AtomicU64>,
     cancel_notify: Arc<Notify>,
     paused_flag: Arc<AtomicBool>,
+    dictation: Arc<crate::dictation::Dictation>,
     #[cfg(target_os = "linux")]
     task_active: Arc<AtomicBool>,
     #[cfg(target_os = "linux")]
@@ -517,6 +518,7 @@ impl SteeringHub {
             intent_generation: Arc::new(AtomicU64::new(0)),
             cancel_notify: Arc::new(Notify::new()),
             paused_flag: Arc::new(AtomicBool::new(false)),
+            dictation: Default::default(),
             #[cfg(target_os = "linux")]
             task_active: Arc::new(AtomicBool::new(false)),
             #[cfg(target_os = "linux")]
@@ -599,6 +601,11 @@ impl SteeringHub {
         self.paused_flag.store(false, Ordering::SeqCst);
     }
 
+    /// While it is on, speech is typed instead of being sent here.
+    pub fn dictation(&self) -> &crate::dictation::Dictation {
+        &self.dictation
+    }
+
     pub fn cancel_epoch(&self) -> u64 {
         self.cancel_epoch.load(Ordering::SeqCst)
     }
@@ -614,6 +621,7 @@ impl SteeringHub {
     }
 
     pub fn request_cancel(&self) {
+        self.dictation.stop();
         self.cancel_epoch.fetch_add(1, Ordering::SeqCst);
         self.intent_generation.fetch_add(1, Ordering::SeqCst);
         self.cancel_flag.store(true, Ordering::SeqCst);

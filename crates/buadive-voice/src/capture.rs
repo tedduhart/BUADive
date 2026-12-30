@@ -1,6 +1,7 @@
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 mod replay;
 
+use buadive_core::dictation::Outcome;
 use crate::corrector::ContextSpeechCorrector;
 use crate::ffi::TranscribeEngine;
 use crate::resampler::Resampler16k;
@@ -23,6 +24,8 @@ pub struct VoiceUiState {
     pub ready: bool,
     pub listening: bool,
     pub monitoring: bool,
+    /// What is said is typed where the cursor is.
+    pub dictating: bool,
     /// True when the local STT model was automatically unloaded after inactivity to free RAM.
     /// Pressing the mic shortcut reloads it seamlessly on demand.
     pub unloaded_idle: bool,
@@ -481,7 +484,12 @@ fn run_with_config(
                 )
             })();
 
-            ui.write().monitoring = false;
+            hub.dictation().stop();
+            {
+                let mut st = ui.write();
+                st.monitoring = false;
+                st.dictating = false;
+            }
             stt.reset();
             idle_since = Instant::now();
             match res {
@@ -868,6 +876,13 @@ fn run_continuous_listening(
             let frame: Vec<f32> = acc.drain(..512).collect();
             session_samples_16k = session_samples_16k.saturating_add(512);
             let (voiced, rms, _prob, ended) = vad.process(&frame);
+            let dictating = hub.dictation().is_on();
+            // People pause to think while they dictate. A very long sentence ends at the first short one.
+            let silence_limit = match dictating {
+                true if speech_frames > 500 => 10,
+                true => silence_limit.max(28),
+                false => silence_limit,
+            };
             let now_ms = session_clock.elapsed().as_millis() as u64;
             if voiced {
                 last_voiced_ms = Some(now_ms);
@@ -878,6 +893,7 @@ fn run_continuous_listening(
                 let mut st = ui.write();
                 #[cfg(target_os = "linux")]
                 if voiced { st.last_voice_frame = Some(Instant::now()); }
+                st.dictating = dictating;
                 st.rms_level = rms;
                 st.waveform.rotate_left(1);
                 st.waveform[15] = (rms * 32.0).clamp(0.06, 1.0);
@@ -955,9 +971,9 @@ fn run_continuous_listening(
                     { ui.write().partial_transcript = last_partial.clone(); }
 
                     let confirming = confirm_intercept.load(Ordering::Relaxed);
-                    let stop = !confirming && is_immediate_stop(&last_partial);
+                    let stop = !confirming && !dictating && is_immediate_stop(&last_partial);
                     // "Stop" and spoken answers still act at once. The final transcript starts the task.
-                    let blocked = confirming || stop || wait_for_end || speech_guard.is_likely_self_echo(&last_partial, false)
+                    let blocked = confirming || stop || wait_for_end || dictating || speech_guard.is_likely_self_echo(&last_partial, false)
                         || speech_epoch != hub.cancel_epoch();
                     #[cfg(target_os = "linux")]
                     let steering = partials.on_partial(ui, steerer, &previous, trimmed, PartialFrame {
@@ -1117,7 +1133,7 @@ fn run_continuous_listening(
             #[cfg(not(target_os = "linux"))]
             let navigation_done = false;
             // With whole sentences only, a request that is clearly complete needn't sit out the full pause.
-            let sentence_done = wait_for_end && !standby && !playback && quiet_frames >= 13
+            let sentence_done = wait_for_end && !dictating && !standby && !playback && quiet_frames >= 13
                 && !confirm_intercept.load(Ordering::Relaxed) && stt.decoded_through_pause()
                 && quiet_frames >= buadive_core::spanish::silence_frames(&last_partial, shortcuts, silence_limit);
             let vad_done = ended || quiet_frames >= silence_limit || navigation_done || sentence_done;
@@ -1182,6 +1198,16 @@ fn run_continuous_listening(
                         st.partial_transcript.clear();
                     } else {
                         ui.write().partial_transcript.clear();
+                    }
+                } else if chosen_raw.chars().any(char::is_alphanumeric) && speech_epoch == hub.cancel_epoch()
+                    && let outcome = hub.dictation().hear(&chosen_raw) && outcome != Outcome::PassOn
+                {
+                    let mut st = ui.write();
+                    st.dictating = hub.dictation().is_on();
+                    st.partial_transcript.clear();
+                    if let Outcome::Failed(error) = outcome {
+                        tracing::warn!("Dictation stopped: {error}");
+                        st.last_error = Some(error);
                     }
                 } else if cfg!(target_os = "linux") && is_cancel_command(&chosen_raw) {
                     if speech_epoch == hub.cancel_epoch() { hub.request_cancel(); }

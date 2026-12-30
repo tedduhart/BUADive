@@ -229,6 +229,7 @@ const EXACT: &[(&str, &str)] = &[
     ("The first launch can take a few seconds.", "La primera vez tarda unos segundos."),
     // Notch and status
     ("Speaking", "Te oigo"),
+    ("Dictating", "Dictando"),
     ("Working", "Trabajando"),
     ("Verifying", "Revisando"),
     ("Reading", "Mirando"),

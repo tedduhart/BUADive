@@ -2039,10 +2039,6 @@ pub fn render_headless_snap(out_path: &str, tab: ActiveTab, screen: &str) -> any
             state.cfg_snapshot.voice.shortcuts = ["Clientes, carpeta clientes | ~/Documents/Clientes", "Panel de ventas | ventas.example.com"]
                 .into_iter().filter_map(buadive_core::shortcuts::Shortcut::parse).collect();
         }
-        "controls" => {
-            state.tab = ActiveTab::Models;
-            state.settings_page = 2;
-        }
         "voice" | "voice-ready" => {
             state.tab = ActiveTab::Models;
             state.settings_page = 1;

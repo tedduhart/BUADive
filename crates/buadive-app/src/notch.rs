@@ -113,6 +113,7 @@ struct NotchRows<'a> {
     show_compact_output: bool,
     reading_aloud: bool,
     monitoring: bool,
+    dictating: bool,
     output_page: usize,
     reply_lines: &'a [String],
     network_badge: Option<&'a str>,
@@ -986,6 +987,7 @@ fn tick_notch_animation(hwnd: Window) {
             output_page: st.output_page,
             reading_aloud: st.shared.voice.speech_guard().is_speaking(),
             monitoring: voice.monitoring,
+            dictating: voice.dictating,
             show_compact_output: compact && compact_output_visible,
             partial: if show_heard { voice.partial_transcript.trim() } else { "" },
             network_badge: live.offline_retry.as_deref().or(live.network_badge.as_deref()),
@@ -1134,6 +1136,7 @@ fn render_and_present(hwnd: Window) {
         output_page: st.output_page,
         reading_aloud: st.shared.voice.speech_guard().is_speaking(),
         monitoring: voice.monitoring,
+        dictating: voice.dictating,
         show_compact_output: compact && compact_output_visible,
         partial: if show_heard { voice.partial_transcript.trim() } else { "" },
         network_badge: live.offline_retry.as_deref().or(live.network_badge.as_deref()),
@@ -1222,6 +1225,9 @@ fn resolve_compact_phase<'a>(rows: &'a NotchRows<'a>) -> (CompactPhase, &'a str,
     if rows.reading_aloud {
         let hint = if rows.listening || rows.monitoring { "Say “quiet” to stop" } else { "" };
         return (CompactPhase::Speaking, "Reading aloud", hint.into());
+    }
+    if rows.dictating {
+        return (if rows.speaking { CompactPhase::Speaking } else { CompactPhase::Listening }, "Dictating", String::new());
     }
     if rows.speaking {
         #[cfg(target_os = "linux")]
@@ -1906,6 +1912,8 @@ fn paint_notch(
             Activity::Watching => ("Watching".to_string(), 2),
             Activity::Idle => ("Working".to_string(), 1),
         }
+    } else if rows.dictating {
+        ("Dictating".to_string(), 0)
     } else if rows.speaking {
         ("Speaking".to_string(), 0)
     } else if let Some(cli) = rows.cli_startup {
@@ -2205,6 +2213,7 @@ fn compact_notch_prioritizes_cli_startup_speaking_and_active_phases() {
         output_page: 0,
         reading_aloud: false,
         monitoring: false,
+        dictating: false,
         show_compact_output: false,
         partial: "",
         network_badge: None,
@@ -2521,6 +2530,7 @@ pub fn preview(path: &str) -> Result<()> {
         output_page: 0,
         reading_aloud: false,
         monitoring: false,
+        dictating: false,
         show_compact_output: false,
         partial: "",
         network_badge: None,

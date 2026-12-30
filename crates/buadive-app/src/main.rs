@@ -1,4 +1,6 @@
 mod app_control;
+#[cfg(any(target_os = "macos", test))]
+mod typing;
 mod dependencies;
 mod updates;
 mod package;
@@ -460,6 +462,8 @@ fn run_gui(rt: tokio::runtime::Runtime, start_in_background: bool) -> Result<()>
     let voice_hub = voice_hub
         .with_short_pause(buadive_agent::controller::short_navigation_request)
         .with_early_navigation(buadive_agent::controller::early_navigation_request);
+    #[cfg(target_os = "macos")]
+    typing::connect(&hub);
     let voice = VoiceEngine::start(cfg.read().voice.clone(), voice_hub);
     let confirm_cfg = Arc::clone(&cfg);
     let confirm_voice = voice.clone();
