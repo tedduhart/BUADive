@@ -436,6 +436,8 @@ pub struct TranscribeEngine {
     fn_stream_reset: FnStreamReset,
     stream_active: bool,
     moonshine_window: MoonshineWindowedStream,
+    /// Released after `drop` has closed the session.
+    _in_use: crate::leaving::ModelInUse,
 }
 
 // TranscribeEngine owns its session pointer exclusively and is accessed from a single voice worker thread.
@@ -546,7 +548,9 @@ impl TranscribeEngine {
                 .parent()
                 .map(|p| CString::new(p.to_string_lossy().as_ref()).unwrap_or_default())
                 .unwrap_or_default();
+            let in_use = crate::leaving::ModelInUse::new();
             let _ = fn_init_backends(dir_c.as_ptr());
+            if cfg!(target_os = "macos") { crate::leaving::skip_library_checks_at_exit(); }
 
             let ver_ptr = fn_version();
             let version = if ver_ptr.is_null() {
@@ -584,9 +588,12 @@ impl TranscribeEngine {
                 ));
             }
 
+            // Opening the model may have been the first use of the device.
+            if cfg!(target_os = "macos") { crate::leaving::skip_library_checks_at_exit(); }
             let (model_family, model_label) = detect_model_family_and_label(model_path);
 
             Ok(Self {
+                _in_use: in_use,
                 _lib: lib,
                 session,
                 version,

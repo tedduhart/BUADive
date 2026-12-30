@@ -4,6 +4,7 @@ pub mod corrector;
 #[cfg(target_os = "macos")]
 mod echo;
 pub mod ffi;
+mod leaving;
 #[cfg(windows)]
 pub mod raw_mic;
 pub mod resampler;
