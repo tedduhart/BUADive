@@ -172,6 +172,7 @@ pub(crate) fn action_label(tool: &str) -> &'static str {
         "toggle" => "Toggling",
         "select" => "Selecting",
         "expand" => "Updating menu",
+        "menu_command" => "Looking in the menus",
         "hotkey" | "press" | "press_key" | "keypress" | "key" => "Sending shortcut",
         "scroll" => "Scrolling",
         "drag" => "Dragging",
@@ -227,6 +228,7 @@ pub(crate) fn action_caption(tool: &str, args: &Value) -> String {
         "scroll" => ("Scrolling", arg("direction")),
         "hotkey" | "press" | "press_key" | "keypress" | "key" => ("Pressing", arg("keys")),
         "click" | "select" | "toggle" => (action_label(tool), arg("name")),
+        "menu_command" => ("Choosing", buadive_providers::menu_label(args).unwrap_or("")),
         "clipboard_write" | "clipboard_copy_files" if args["paste"] == true => return "Pasting".into(),
         _ => return action_label(tool).into(),
     };
@@ -391,6 +393,7 @@ impl ToolExecutor {
                     | "select"
                     | "toggle"
                     | "expand"
+                    | "menu_command"
                     | "hotkey"
                     | "scroll"
                     | "open_url"
@@ -731,6 +734,34 @@ impl ToolExecutor {
                         .map(|a| format!("- {} ({})", a.name, a.source))
                         .collect::<Vec<_>>()
                         .join("\n");
+                }
+            }
+
+            "menu_command" => {
+                use buadive_core::menus;
+                let all = self.uia.menu_commands(Duration::from_millis(2500)).await?;
+                anyhow::ensure!(!all.is_empty(), "The front app has no readable menu bar. Use its buttons or shortcuts.");
+                let name = args.get("path").or_else(|| args.get("name")).and_then(|v| v.as_str()).unwrap_or("");
+                if let Some(path) = menus::exact(name, &all) {
+                    summary = format!("Choosing \"{}\"", short_label(path.last().map_or("", String::as_str), 30));
+                    output = self.uia.press_menu(path.clone()).await?;
+                    need_dom_refresh = true;
+                    settle_ms = 350;
+                } else {
+                    let query = args.get("find").and_then(|v| v.as_str()).unwrap_or(name);
+                    summary = format!("Searching the menus for \"{}\"", short_label(query, 24));
+                    let found: Vec<_> = menus::similar(query, &all, 15).into_iter().cloned().collect();
+                    let notes = self.uia.menu_details(found.clone()).await.unwrap_or_default();
+                    let list = found.iter().enumerate()
+                        .map(|(i, path)| format!("- {}{}", menus::display(path), notes.get(i).map_or("", String::as_str)))
+                        .collect::<Vec<_>>().join("\n");
+                    let mut titles: Vec<&str> = all.iter().filter_map(|p| p.first()).map(String::as_str).collect();
+                    titles.dedup();
+                    output = match (name.is_empty(), found.is_empty()) {
+                        (_, true) => format!("Nothing was chosen. No command matches '{query}'. The menus are: {}. Search with words in the app's language.", titles.join(", ")),
+                        (true, false) => format!("Matching commands:\n{list}"),
+                        (false, false) => format!("Nothing was chosen, because no single command is called '{name}'. Use one of these paths exactly:\n{list}"),
+                    };
                 }
             }
 
@@ -2986,7 +3017,7 @@ impl ToolExecutor {
         // Honest effect detection (D4.0): never infer desktop effect merely from returning Ok(()).
         // Read-only / capture / memory tools complete directly; mutating desktop actions require
         // observed DOM change, CV change, watch trigger, or verified pattern readback when observed.
-        let is_read_only_tool = matches!(
+        let is_read_only_tool = output.starts_with("Nothing was chosen") || output.starts_with("Matching commands:") || matches!(
             tool,
             "list_apps"
                 | "list_files"

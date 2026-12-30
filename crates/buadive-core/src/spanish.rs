@@ -128,7 +128,7 @@ const VERBS: &[(&str, &[&str])] = &[
 const ON_YOUTUBE: &[&str] = &["en youtube", "en you tube", "en yutub", "en yutu"];
 const ON_THE_WEB: &[&str] = &["en google", "en internet", "en la web"];
 
-fn imperative(word: &str) -> &str {
+pub(crate) fn imperative(word: &str) -> &str {
     VERBS.iter().find(|(_, forms)| forms.contains(&word)).map_or(word, |(verb, _)| verb)
 }
 
@@ -139,7 +139,7 @@ fn after<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
 }
 
 /// Folded words without polite ones around them, the first verb in the "tú" imperative.
-fn request(raw: &str) -> String {
+pub(crate) fn request(raw: &str) -> String {
     let folded = fold(raw);
     let mut all = words(&folded);
     all.dedup();

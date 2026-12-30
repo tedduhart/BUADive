@@ -7,7 +7,7 @@
 use crate::executor::extract_hotkey_string;
 use crate::harness::is_canvas_app_snap;
 use buadive_cursor::SomCandidate;
-use buadive_providers::{is_consequential_label, is_message_field};
+use buadive_providers::{is_consequential_label, is_message_field, menu_label};
 use buadive_uia::{UiNode, UiSnapshot};
 use serde_json::Value;
 
@@ -27,6 +27,7 @@ pub(crate) fn approval_label(
         "click_number" => number.and_then(|c| risk(&c.role, &[&c.name], false)),
         // The last three fall back to a plain click when the control lacks the pattern.
         "click" | "select" | "toggle" | "expand" => click_label(args, snap, number),
+        "menu_command" => menu_label(args).filter(|label| is_consequential_label(label)).map(str::to_owned),
         "type_text" => {
             // A line break is typed as Enter.
             let enters = args["press_enter"] == true || args["text"].as_str().is_some_and(|t| t.contains('\n'));

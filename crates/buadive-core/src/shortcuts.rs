@@ -146,6 +146,12 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
+/// Whether two words are the same or one slip apart by ear, for words long enough to tell.
+pub(crate) fn sounds_like(a: &str, b: &str) -> bool {
+    let (a, b) = (sound(a), sound(b));
+    a == b || distance(&a, &b) <= slips(&a).min(slips(&b)).min(1)
+}
+
 /// One slip in a name of five or more sounds, two in a long one. Short names must match.
 fn slips(sound: &str) -> usize {
     match sound.chars().count() {

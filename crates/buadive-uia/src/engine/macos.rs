@@ -10,6 +10,7 @@ use crate::types::{
     UiSnapshot, WindowInfo,
 };
 use anyhow::{anyhow, bail, Result};
+use buadive_core::menus::Path as MenuPath;
 use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::{
     CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType,
@@ -189,6 +190,52 @@ pub(super) struct Backend {
     elements: HashMap<String, (Element, Rect)>,
     woken: HashSet<i32>,
     attributes: CFRetained<CFArray>,
+    /// The app whose menu bar was read last, when, and its commands.
+    menus: Option<(i32, Instant, Vec<MenuPath>)>,
+}
+
+/// Commands rarely change while an app runs, and choosing one looks it up again.
+const MENUS_LAST: Duration = Duration::from_secs(300);
+const MENUS_BUDGET: Duration = Duration::from_millis(700);
+
+/// The items of a menu bar entry or of an item with a submenu.
+fn menu_items(owner: &AXUIElement) -> Vec<Element> {
+    ax::element_first(owner, "AXChildren").map(|menu| ax::elements_capped(&menu, "AXChildren", 400)).unwrap_or_default()
+}
+
+fn list_menu(owner: &AXUIElement, path: &mut MenuPath, deadline: Instant, out: &mut Vec<MenuPath>) {
+    for item in menu_items(owner) {
+        if Instant::now() >= deadline || out.len() >= 4000 {
+            return;
+        }
+        // Separators have no title. The Services menu belongs to other apps.
+        let Some(title) = ax::text(&item, "AXTitle").filter(|t| !matches!(t.as_str(), "Services" | "Servicios")) else { continue };
+        path.push(title);
+        let before = out.len();
+        if path.len() < 5 {
+            list_menu(&item, path, deadline, out);
+        }
+        if out.len() == before {
+            out.push(path.clone());
+        }
+        path.pop();
+    }
+}
+
+/// The menu bar entries of an app, without the system-wide Apple menu.
+fn menu_bar(app: &AXUIElement) -> Vec<Element> {
+    ax::element(app, "AXMenuBar").map(|bar| ax::elements_capped(&bar, "AXChildren", 30).into_iter().skip(1).collect()).unwrap_or_default()
+}
+
+fn menu_item(app: &AXUIElement, path: &[String]) -> Option<Element> {
+    let titled = |items: Vec<Element>, title: &String| items.into_iter().find(|el| ax::text(el, "AXTitle").as_ref() == Some(title));
+    let (first, rest) = path.split_first()?;
+    rest.iter().try_fold(titled(menu_bar(app), first)?, |owner, title| titled(menu_items(&owner), title))
+}
+
+fn menu_keys(item: &AXUIElement) -> Option<String> {
+    let modifiers = ax::get(item, "AXMenuItemCmdModifiers").and_then(|v| v.downcast_ref::<CFNumber>()?.as_i64()).unwrap_or(0);
+    buadive_core::menus::keys(&ax::text(item, "AXMenuItemCmdChar")?, modifiers)
 }
 
 /// Order must match `Raw::read`.
@@ -564,7 +611,52 @@ impl Backend {
             elements: HashMap::new(),
             woken: HashSet::new(),
             attributes: unsafe { CFRetained::cast_unchecked(names) },
+            menus: None,
         })
+    }
+
+    pub fn menu_commands(&mut self) -> Result<Vec<MenuPath>> {
+        if !ax::trusted() {
+            bail!(ax::ACCESS_HELP);
+        }
+        let Some(pid) = ax::focused_app_pid().filter(|pid| *pid != std::process::id() as i32) else { return Ok(Vec::new()) };
+        if let Some((_, _, all)) = self.menus.as_ref().filter(|(owner, at, _)| *owner == pid && at.elapsed() < MENUS_LAST) {
+            return Ok(all.clone());
+        }
+        let deadline = Instant::now() + MENUS_BUDGET;
+        let mut all = Vec::new();
+        for entry in menu_bar(&ax::app(pid)) {
+            let Some(title) = ax::text(&entry, "AXTitle") else { continue };
+            list_menu(&entry, &mut vec![title], deadline, &mut all);
+        }
+        self.menus = Some((pid, Instant::now(), all.clone()));
+        Ok(all)
+    }
+
+    pub fn menu_details(&self, paths: &[MenuPath]) -> Vec<String> {
+        let app = ax::focused_app_pid().map(ax::app);
+        paths.iter().map(|path| {
+            let Some(item) = app.as_ref().and_then(|app| menu_item(app, path)) else { return String::new() };
+            let keys = menu_keys(&item).map(|k| format!(" ({k})")).unwrap_or_default();
+            if ax::flag(&item, "AXEnabled") == Some(false) { format!("{keys} [unavailable now]") } else { keys }
+        }).collect()
+    }
+
+    pub fn press_menu(&mut self, path: &MenuPath) -> Result<String> {
+        let name = buadive_core::menus::display(path);
+        let app = ax::app(ax::focused_app_pid().ok_or_else(|| anyhow!("No app is in front"))?);
+        let Some(item) = menu_item(&app, path) else {
+            self.menus = None;
+            bail!("'{name}' is no longer in the menu bar of the front app");
+        };
+        let unavailable = ax::flag(&item, "AXEnabled") == Some(false);
+        // Pressing works on a closed menu. A command that opens a dialog may not answer in time.
+        match ax::perform(&item, "AXPress") {
+            AXError::Success | AXError::CannotComplete if unavailable => Ok(format!(
+                "Chose '{name}', but it looks unavailable. It may need something selected first. Check the result.")),
+            AXError::Success | AXError::CannotComplete => Ok(format!("Chose \"{name}\" in the menu")),
+            error => bail!("'{name}' could not be chosen ({error:?})"),
+        }
     }
 
     /// Chromium and Electron build their accessibility tree only after a client asks for it.

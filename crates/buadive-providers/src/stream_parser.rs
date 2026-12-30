@@ -573,6 +573,7 @@ pub fn is_allowed_tool(tool: &str) -> bool {
             | "toggle"
             | "select"
             | "expand"
+            | "menu_command"
             | "hotkey"
             | "escape"
             | "scroll"
@@ -764,9 +765,16 @@ pub fn is_message_field(label: &str) -> bool {
 
 /// Identifies actions that transmit, publish, purchase, or permanently delete so the ExecutionGate
 /// requires explicit authorization and NEVER auto-retries them!
+/// The title of the menu item that `menu_command` would choose. `None` when it only searches.
+pub fn menu_label(args: &Value) -> Option<&str> {
+    let path = args.get("path").or_else(|| args.get("name"))?.as_str()?;
+    Some(path.rsplit('>').next().unwrap_or(path).trim()).filter(|label| !label.is_empty())
+}
+
 pub fn is_consequential_step(tool: &str, args: &Value) -> bool {
     match tool {
         "click" => args.get("name").and_then(|v| v.as_str()).is_some_and(is_consequential_label),
+        "menu_command" => menu_label(args).is_some_and(is_consequential_label),
         "type_text" => {
             // Pressing Enter inside a message/comment composer transmits immediately
             let enter = args

@@ -104,6 +104,11 @@ pub fn elements(el: &AXUIElement, name: &str) -> Vec<Element> {
         .unwrap_or_default()
 }
 
+/// The first element of a list, such as the menu of a menu bar entry.
+pub fn element_first(el: &AXUIElement, name: &str) -> Option<Element> {
+    elements_capped(el, name, 1).into_iter().next()
+}
+
 /// Like `elements`, but never transfers more than `max` of a huge list.
 pub fn elements_capped(el: &AXUIElement, name: &str, max: usize) -> Vec<Element> {
     let mut out: *const CFArray = std::ptr::null();

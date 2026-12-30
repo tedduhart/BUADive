@@ -17,6 +17,7 @@ mod platform;
 #[cfg(target_os = "linux")]
 pub(crate) mod x11;
 
+use buadive_core::menus::Path as MenuPath;
 use platform::Backend;
 pub use platform::enumerate_visible_windows;
 #[cfg(windows)]
@@ -120,6 +121,17 @@ enum UiaCommand {
     ForegroundWindow {
         reply: oneshot::Sender<Result<WindowInfo>>,
     },
+    MenuCommands {
+        reply: oneshot::Sender<Result<Vec<MenuPath>>>,
+    },
+    MenuDetails {
+        paths: Vec<MenuPath>,
+        reply: oneshot::Sender<Result<Vec<String>>>,
+    },
+    PressMenu {
+        path: MenuPath,
+        reply: oneshot::Sender<Result<String>>,
+    },
 }
 
 /// Thread-safe handle to a dedicated accessibility worker (UI Automation or the macOS Accessibility API).
@@ -151,6 +163,24 @@ impl UiaEngine {
                         UiaCommand::ReadTextRows { element_id, reply } => {
                             let _ = reply.send(backend.read_text_rows(&element_id));
                         }
+                        #[cfg(target_os = "macos")]
+                        UiaCommand::MenuCommands { reply } => {
+                            let _ = reply.send(backend.menu_commands());
+                        }
+                        #[cfg(target_os = "macos")]
+                        UiaCommand::MenuDetails { paths, reply } => {
+                            let _ = reply.send(Ok(backend.menu_details(&paths)));
+                        }
+                        #[cfg(target_os = "macos")]
+                        UiaCommand::PressMenu { path, reply } => {
+                            let _ = reply.send(backend.press_menu(&path));
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        UiaCommand::MenuCommands { reply } => { let _ = reply.send(Ok(Vec::new())); }
+                        #[cfg(not(target_os = "macos"))]
+                        UiaCommand::MenuDetails { paths, reply } => { let _ = reply.send(Ok(vec![String::new(); paths.len()])); }
+                        #[cfg(not(target_os = "macos"))]
+                        UiaCommand::PressMenu { reply, .. } => { let _ = reply.send(Err(anyhow!("There is no menu bar on this system"))); }
                         UiaCommand::QueryFocused { reply } => {
                             let _ = reply.send(backend.query_focused());
                         }
@@ -245,6 +275,26 @@ impl UiaEngine {
         self.tx.send(UiaCommand::ReadTextRows { element_id, reply })
             .map_err(|_| anyhow!("UIA worker disconnected"))?;
         Self::await_reply(rx, "read_text_rows", Duration::from_millis(2500)).await
+    }
+
+    /// Every command in the menu bar of the front app, read without opening a menu. Empty elsewhere than on a Mac.
+    pub async fn menu_commands(&self, wait: Duration) -> Result<Vec<MenuPath>> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(UiaCommand::MenuCommands { reply }).map_err(|_| anyhow!("UIA worker disconnected"))?;
+        Self::await_reply(rx, "menu_commands", wait).await
+    }
+
+    /// The shortcut of each command and whether it is unavailable, as a note to show after its name.
+    pub async fn menu_details(&self, paths: Vec<MenuPath>) -> Result<Vec<String>> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(UiaCommand::MenuDetails { paths, reply }).map_err(|_| anyhow!("UIA worker disconnected"))?;
+        Self::await_reply(rx, "menu_details", Duration::from_millis(2000)).await
+    }
+
+    pub async fn press_menu(&self, path: MenuPath) -> Result<String> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(UiaCommand::PressMenu { path, reply }).map_err(|_| anyhow!("UIA worker disconnected"))?;
+        Self::await_reply(rx, "press_menu", Duration::from_millis(2500)).await
     }
 
     /// Instant O(1) query for the currently keyboard-focused control across Windows.

@@ -305,6 +305,13 @@ impl AgentHarness {
         self.live_status.read().clone()
     }
 
+    async fn menu_launch(&self, said: &str) -> Option<crate::local::LocalLaunch> {
+        // A slow app must not hold up the request. Its commands are ready for the next one.
+        let all = self.executor.uia.menu_commands(Duration::from_millis(350)).await.ok()?;
+        let path = buadive_core::menus::display(buadive_core::menus::spoken(said, &all)?);
+        Some(crate::local::LocalLaunch { tool: "menu_command", args: serde_json::json!({"path": path}), has_trailing_clause: false })
+    }
+
     /// Names of the apps on this computer, for matching what was heard.
     fn installed_names(&self) -> Vec<String> {
         self.executor.apps.search(None, 400).into_iter().map(|app| app.name).collect()
@@ -1497,6 +1504,12 @@ impl AgentHarness {
                     });
                 // A question about the user's pointer is for the planner, not a local click.
                 let direct = direct.filter(|_| input.pointer.is_none());
+                // A command of the front app's menu bar, said by its name.
+                let direct = match direct {
+                    None if buadive_core::edition::PERSONAL && cfg!(target_os = "macos") && input.is_final
+                        && input.pointer.is_none() && round == 1 && !first_dispatch_recorded => self.menu_launch(&input.text).await,
+                    direct => direct,
+                };
                 // Opening a terminal or another gated target goes to the planner, which asks first.
                 let direct = direct.filter(|d| !cfg.confirm_dialog_enabled
                     || self.executor.approval_label(d.tool, &d.args, last_snap.as_ref()).is_none());
@@ -1531,7 +1544,7 @@ impl AgentHarness {
                 let jev_route = false;
                 // Opening or scrolling something is reversible and needs no model, so it doesn't wait for one.
                 let instant = cfg.instant_commands && direct.as_ref().is_some_and(|d| matches!(d.tool,
-                    "open_url" | "open_app" | "open_path" | "switch_tab" | "scroll" | "window_control"));
+                    "open_url" | "open_app" | "open_path" | "switch_tab" | "scroll" | "window_control" | "menu_command"));
                 if !model_ready
                     && ((direct.is_some() && !instant) || live_board
                         || crate::bot::requested(&input.text)
@@ -7866,6 +7879,7 @@ fn is_non_nav_interaction_tool(tool: &str) -> bool {
             | "toggle"
             | "select"
             | "expand"
+            | "menu_command"
             | "snippet"
     )
 }
@@ -7960,6 +7974,7 @@ fn should_strip_premature_batch_done(
     let preceding = &batch_steps[..batch_steps.len() - 1];
     let has_observation = preceding.iter().any(|s| {
         matches!(s.tool.as_str(), "screenshot" | "inspect")
+            || s.tool == "menu_command" && buadive_providers::menu_label(&s.args).is_none()
     });
     if has_observation {
         return Some(

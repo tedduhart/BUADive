@@ -112,7 +112,7 @@ pub(super) fn place_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
     let mine = section_card("My places", col().w_full().gap(14.)
         .child(field_label("Say “Open” and one of these names. It opens at once, without asking the model, even if the name is heard a little wrong."))
         .child(form).child(list).child(transfer)
-        .child(field_label("Copy one place per line, such as: Canva | canva.com")));
+        .child(field_label("Copy one place per line, such as: Final Cut | Final Cut Pro")));
     let known = shortcuts::names(&[]).join("  ·  ");
     let included = section_card("Already included", rune::text(known).w_full().wrap()
         .font(inter_style(13., 430.).lh(21.)).color(text_muted()));
