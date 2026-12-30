@@ -284,6 +284,9 @@ pub struct VoiceConfig {
     /// Pin the source language for Cohere Transcribe 2. Other backends ignore this.
     #[serde(default)]
     pub cohere_vietnamese: bool,
+    /// The same for Spanish. Settings turns one off when the other goes on.
+    #[serde(default)]
+    pub cohere_spanish: bool,
     /// Write what Parakeet Ultra hears with Romanian letters. It picks an alphabet by itself, even Cyrillic.
     #[serde(default)]
     pub romanian_speech: bool,
@@ -379,6 +382,7 @@ impl Default for VoiceConfig {
             transcribe_dll_path,
             stt_model_path,
             cohere_vietnamese: false,
+            cohere_spanish: false,
             romanian_speech: false,
             vad_model_path,
             steer_word_stride: 3,
@@ -1128,15 +1132,17 @@ mod tests {
     }
 
     #[test]
-    fn cohere_vietnamese_is_opt_in_and_persists() {
+    fn pinned_cohere_languages_are_opt_in_and_persist() {
         let mut saved = serde_json::to_value(VoiceConfig::default()).unwrap();
-        assert_eq!(saved["cohere_vietnamese"], false);
-        saved.as_object_mut().unwrap().remove("cohere_vietnamese");
+        for key in ["cohere_vietnamese", "cohere_spanish"] {
+            assert_eq!(saved[key], false);
+            saved.as_object_mut().unwrap().remove(key);
+        }
         let mut voice: VoiceConfig = serde_json::from_value(saved).unwrap();
-        assert!(!voice.cohere_vietnamese);
-        voice.cohere_vietnamese = true;
+        assert!(!voice.cohere_vietnamese && !voice.cohere_spanish);
+        voice.cohere_spanish = true;
         let loaded: VoiceConfig = serde_json::from_value(serde_json::to_value(voice).unwrap()).unwrap();
-        assert!(loaded.cohere_vietnamese);
+        assert!(loaded.cohere_spanish && !loaded.cohere_vietnamese);
     }
 
     #[test]

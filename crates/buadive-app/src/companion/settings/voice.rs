@@ -101,12 +101,32 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
             }))
             .children((s.speech_model == SpeechModel::Cohere2Nano).then(|| {
                 toggle_row(
+                    "Spanish speech (Español)",
+                    "Use Spanish for speech recognition. Turn off to detect the language automatically.",
+                    s.cfg_snapshot.voice.cohere_spanish,
+                    "sw-cohere-spanish",
+                    |s: &mut CompanionState| {
+                        let voice = &mut s.cfg_snapshot.voice;
+                        voice.cohere_spanish = !voice.cohere_spanish;
+                        voice.cohere_vietnamese = false;
+                        s.commit_config(true);
+                        if let Some(ref deps) = s.deps {
+                            deps.voice.reload(s.cfg_snapshot.voice.clone());
+                        }
+                    },
+                    k,
+                )
+            }))
+            .children((s.speech_model == SpeechModel::Cohere2Nano).then(|| {
+                toggle_row(
                     "Vietnamese speech (Tiếng Việt)",
                     "Use Vietnamese for speech recognition. Turn off to detect the language automatically.",
                     s.cfg_snapshot.voice.cohere_vietnamese,
                     "sw-cohere-vietnamese",
                     |s: &mut CompanionState| {
-                        s.cfg_snapshot.voice.cohere_vietnamese = !s.cfg_snapshot.voice.cohere_vietnamese;
+                        let voice = &mut s.cfg_snapshot.voice;
+                        voice.cohere_vietnamese = !voice.cohere_vietnamese;
+                        voice.cohere_spanish = false;
                         s.commit_config(true);
                         if let Some(ref deps) = s.deps {
                             deps.voice.reload(s.cfg_snapshot.voice.clone());
