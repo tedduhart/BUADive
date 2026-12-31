@@ -70,6 +70,8 @@ pub fn fix(text: &str, words: &[Word]) -> String {
             }
             let said = plain(&text[group[0].0..group[n - 1].1]);
             let exact = terms.iter().find(|(_, term, heard)| *term == said || heard.contains(&said));
+            let exact = exact.or_else(|| terms.iter().find(|(w, ..)| shortcuts::spelled(&w.text)
+                .is_some_and(|s| shortcuts::sound(&s.replace(' ', "")) == shortcuts::sound(&said.replace(' ', "")))));
             exact.or_else(|| terms.iter().find(|(_, term, _)| {
                 // In "a marcela" the name is already complete without its neighbour.
                 let whole_without = |rest: Option<(&str, &str)>, first: bool| rest
@@ -97,7 +99,7 @@ mod tests {
 
     fn mine() -> Vec<Word> {
         let mut words = Vec::new();
-        assert_eq!(add(&mut words, "Fidelizador, HeyGen, Marcela\nposgrado; After Effects, fidelizador"), 5);
+        assert_eq!(add(&mut words, "Fidelizador, HeyGen, Marcela\nposgrado; After Effects, fidelizador, UGM"), 6);
         words[0].text = "Fidelizador".into();
         words[1].heard.push("Heian".into());
         words
@@ -110,7 +112,7 @@ mod tests {
             ("Abre fidelisador, por favor.", "Abre Fidelizador, por favor."), ("El fideliza dor no carga.", "El Fidelizador no carga."),
             ("Hazlo en Heian y listo.", "Hazlo en HeyGen y listo."), ("Hazlo en hey gen.", "Hazlo en HeyGen."),
             ("El postgrado parte en marzo.", "El posgrado parte en marzo."), ("Llama a marcela.", "Llama a Marcela."), ("Dile a marsela que sí.", "Dile a Marcela que sí."),
-            ("Ábrelo en after efects.", "Ábrelo en After Effects."),
+            ("Ábrelo en after efects.", "Ábrelo en After Effects."), ("Trabajo en la u ge eme.", "Trabajo en la UGM."),
         ] {
             assert_eq!(fix(heard, &words), fixed);
         }

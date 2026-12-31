@@ -13,6 +13,9 @@ pub struct Heard {
     pub name: String,
     pub target: String,
     pub times: u32,
+    /// `said` is the whole sentence, verb included: "Padre Eugenio" for "Abre UGM".
+    #[serde(default)]
+    pub whole: bool,
 }
 
 /// How often the assistant must agree before a name opens without it.
@@ -44,7 +47,7 @@ pub fn known(path: &Path) -> Vec<Heard> {
 
 /// The user's places followed by the learned names, for matching.
 pub fn with(mine: &[Shortcut], path: &Path) -> Vec<Shortcut> {
-    let learned = known(path).into_iter().map(|h| Shortcut { name: h.name, aliases: vec![h.said], target: h.target });
+    let learned = known(path).into_iter().map(|h| Shortcut { name: h.name, aliases: vec![if h.whole { format!("={}", h.said) } else { h.said }], target: h.target });
     mine.iter().cloned().chain(learned).collect()
 }
 
@@ -56,7 +59,7 @@ pub fn forget(path: &Path, said: &str) {
 
 pub fn remember(path: &Path, lesson: Heard) {
     let mut all = load(path);
-    match all.iter_mut().find(|h| h.said == lesson.said) {
+    match all.iter_mut().find(|h| h.said == lesson.said && h.whole == lesson.whole) {
         Some(old) if old.target == lesson.target => old.times = old.times.saturating_add(1),
         // It meant something else this time, so start over.
         Some(old) => *old = lesson,
@@ -93,7 +96,7 @@ pub fn lesson(raw: &str, actions: &[(String, Value)], mine: &[Shortcut], install
         _ => return None,
     };
     let target = match place { Destination::Url(t) | Destination::Path(t) | Destination::App(t) => t };
-    Some(Heard { said, name, target, times: 1 })
+    Some(Heard { said, name, target, times: 1, whole: false })
 }
 
 #[cfg(test)]

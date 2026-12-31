@@ -15,6 +15,8 @@ pub(crate) enum Calibrating {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Row {
     pub model: SpeechModel,
+    /// Without the system's call filter.
+    pub direct: bool,
     pub score: u32,
     /// Names and words understood, out of this many.
     pub names: (usize, usize),
@@ -29,8 +31,14 @@ pub(crate) struct Report {
     pub rows: Vec<Row>,
     /// "Heian → HeyGen"
     pub learned: Vec<String>,
-    /// What the best model still gets wrong after learning.
-    pub missed: Vec<String>,
+    /// What the best one still gets wrong after learning, with what could be learned if the user agrees.
+    pub missed: Vec<(String, Option<Lesson>)>,
+}
+
+impl Row {
+    fn is_in_use(&self, s: &CompanionState) -> bool {
+        self.model == s.speech_model && self.direct == s.cfg_snapshot.voice.raw_microphone
+    }
 }
 
 /// Models that understand Spanish and can be chosen in Settings.
@@ -42,13 +50,13 @@ struct Known<'a> {
     words: &'a [Word],
 }
 
-fn rate(model: SpeechModel, takes: &[Take], texts: &[String], ms: u64, known: &Known) -> Row {
+fn rate(model: SpeechModel, direct: bool, takes: &[Take], texts: &[String], ms: u64, known: &Known) -> Row {
     let scores: Vec<(bool, u32)> = takes.iter().zip(texts)
         .map(|(t, text)| (t.phrase.goal == Goal::Sentence, calibration::score(&t.phrase, text, known.mine, known.installed, known.words))).collect();
     let mean = |v: Vec<u32>| if v.is_empty() { 100 } else { v.iter().sum::<u32>() / v.len() as u32 };
     let names: Vec<u32> = scores.iter().filter(|s| !s.0).map(|s| s.1).collect();
     Row {
-        model, ms,
+        model, direct, ms,
         score: mean(scores.iter().map(|s| s.1).collect()),
         names: (names.iter().filter(|s| **s == 100).count(), names.len()),
         sentences: mean(scores.iter().filter(|s| s.0).map(|s| s.1).collect()),
@@ -59,22 +67,28 @@ fn rate(model: SpeechModel, takes: &[Take], texts: &[String], ms: u64, known: &K
 fn learn(takes: &[Take], texts: &[&[String]], known: &Known, words: &mut [Word], file: &std::path::Path) -> Vec<String> {
     let mut learned = Vec::new();
     for (take, text) in texts.iter().flat_map(|t| takes.iter().zip(t.iter())) {
-        let line = match calibration::lesson(&take.phrase, text, known.mine, known.installed, known.words) {
-            Some(Lesson::Place(place)) => {
-                let line = format!("{} → {}", place.said, place.name);
-                heard::remember(file, place);
-                line
-            }
-            Some(Lesson::Word { text, heard }) => {
-                let Some(word) = words.iter_mut().find(|w| w.text == text) else { continue };
-                if !word.heard.contains(&heard) { word.heard.push(heard.clone()); }
-                format!("{heard} → {text}")
-            }
-            None => continue,
-        };
+        let lesson = calibration::lesson(&take.phrase, text, known.mine, known.installed, known.words);
+        let Some(lesson) = lesson.filter(Lesson::is_sure) else { continue };
+        let line = apply(lesson, words, file);
         if !learned.contains(&line) { learned.push(line); }
     }
     learned
+}
+
+fn apply(lesson: Lesson, words: &mut [Word], file: &std::path::Path) -> String {
+    match lesson {
+        Lesson::Place(place) => {
+            let line = format!("{} → {}", place.said, place.name);
+            heard::remember(file, place);
+            line
+        }
+        Lesson::Word { text, heard, .. } => {
+            if let Some(word) = words.iter_mut().find(|w| w.text == text) && !word.heard.contains(&heard) {
+                word.heard.push(heard.clone());
+            }
+            format!("{heard} → {text}")
+        }
+    }
 }
 
 impl CompanionState {
@@ -87,7 +101,12 @@ impl CompanionState {
         let voice = &self.cfg_snapshot.voice;
         deps.hub.calibration().start(calibration::phrases(&voice.shortcuts, &voice.words));
         self.mic_for_calibration = !deps.voice.is_listening();
-        if self.mic_for_calibration { self.toggle_voice(); }
+        if self.mic_for_calibration {
+            self.toggle_voice();
+        } else {
+            // Open the microphone again, so that it is recorded both ways.
+            deps.voice.set_input_device(voice.input_device.clone());
+        }
         self.check_calibration();
     }
 
@@ -107,6 +126,26 @@ impl CompanionState {
         }
     }
 
+    /// Learns something that only the user can judge.
+    fn accept_lesson(&mut self, at: usize) {
+        let Calibrating::Done(report) = &mut self.calibrating else { return };
+        if at >= report.missed.len() || report.missed[at].1.is_none() { return; }
+        let Some(lesson) = report.missed.remove(at).1 else { return };
+        let line = apply(lesson, &mut self.cfg_snapshot.voice.words, &heard::path());
+        report.learned.push(line);
+        self.commit_config(true);
+        if let Some(deps) = &self.deps { deps.voice.reload(self.cfg_snapshot.voice.clone()); }
+    }
+
+    fn use_calibrated(&mut self, model: SpeechModel, direct: bool) {
+        self.cfg_snapshot.voice.raw_microphone = direct;
+        if model == self.speech_model {
+            self.activate_speech_model("active");
+        } else {
+            self.choose_speech_model(model);
+        }
+    }
+
     fn end_calibration_mic(&mut self) {
         if std::mem::take(&mut self.mic_for_calibration) && let Some(deps) = &self.deps {
             deps.voice.stop_listening();
@@ -123,23 +162,33 @@ impl CompanionState {
     fn compare(&mut self, takes: Vec<Take>) {
         let (Some(deps), Some(handle)) = (self.deps.clone(), self.app_handle.clone()) else { return };
         let voice = self.cfg_snapshot.voice.clone();
-        let current = self.speech_model;
+        let current = (self.speech_model, voice.raw_microphone);
         let models: Vec<(SpeechModel, String)> = MODELS.into_iter().filter_map(|m| Some((m, m.installed_path()?))).collect();
-        let total = models.len() * takes.len();
+        // Compare the two ways only if every sentence was recorded both ways.
+        let sides: Vec<bool> = [false, true].into_iter()
+            .filter(|direct| takes.iter().all(|t| if *direct { &t.direct } else { &t.filtered }.is_some())).collect();
+        if sides.is_empty() {
+            self.calibrating = Calibrating::Failed("The microphone changed while reading. Try again.".into());
+            return;
+        }
+        let total = models.len() * sides.len() * takes.len();
         self.calibrating = Calibrating::Comparing(0, total);
         let installed: Vec<String> = deps.harness.installed_names();
         std::thread::spawn(move || {
             let known = Known { mine: &voice.shortcuts, installed: &installed, words: &voice.words };
             let mut heard_by: Vec<(Row, Vec<String>)> = Vec::new();
-            for (at, (model, path)) in models.into_iter().enumerate() {
+            let runs = models.into_iter().flat_map(|(model, path)| sides.iter().map(move |direct| (model, path.clone(), *direct)).collect::<Vec<_>>());
+            for (at, (model, path, direct)) in runs.enumerate() {
                 let mut done = at * takes.len();
                 let config = buadive_core::VoiceConfig { stt_model_path: path, ..voice.clone() };
-                let result = buadive_voice::transcribe_all(&config, &takes, || {
+                let recordings: Vec<&[f32]> = takes.iter()
+                    .filter_map(|t| if direct { t.direct.as_deref() } else { t.filtered.as_deref() }).collect();
+                let result = buadive_voice::transcribe_all(&config, &recordings, || {
                     done += 1;
                     handle.update(move |s, _| s.calibrating = Calibrating::Comparing(done, total));
                 });
                 match result {
-                    Ok((texts, ms)) => heard_by.push((rate(model, &takes, &texts, ms, &known), texts)),
+                    Ok((texts, ms)) => heard_by.push((rate(model, direct, &takes, &texts, ms, &known), texts)),
                     Err(error) => tracing::warn!("{} could not be compared: {error:#}", model.label()),
                 }
             }
@@ -150,13 +199,16 @@ impl CompanionState {
             };
             let file = heard::path();
             let mut words = voice.words.clone();
-            let used: Vec<&[String]> = heard_by.iter().filter(|(r, _)| r.model == best.model || r.model == current).map(|(_, t)| t.as_slice()).collect();
+            let used: Vec<&[String]> = heard_by.iter().filter(|(r, _)| (r.model, r.direct) == (best.model, best.direct) || (r.model, r.direct) == current).map(|(_, t)| t.as_slice()).collect();
             let learned = learn(&takes, &used, &known, &mut words, &file);
             let mine = heard::with(known.mine, &file);
             let after = Known { mine: &mine, installed: &installed, words: &words };
             let missed = takes.iter().zip(best_texts)
                 .filter(|(t, text)| t.phrase.goal != Goal::Sentence && calibration::score(&t.phrase, text, after.mine, after.installed, after.words) == 0)
-                .map(|(t, text)| format!("{} → “{text}”", t.phrase.say)).collect();
+                .map(|(t, text)| {
+                    let offer = calibration::lesson(&t.phrase, text, after.mine, after.installed, after.words);
+                    (format!("{} → “{text}”", t.phrase.say), offer)
+                }).collect();
             let report = Report { rows: heard_by.iter().map(|(r, _)| r.clone()).collect(), learned, missed };
             handle.update(move |s, _| {
                 s.calibrating = Calibrating::Done(report);
@@ -201,21 +253,27 @@ pub(super) fn calibration_card(s: &CompanionState, k: &Kit) -> El {
                 body = body.child(row().w_full().gap(12.).items_center()
                     .child(rune::text(format!("{}%", r.score)).font(inter_style(20., 620.).lh(26.)).color(if at == 0 { switch_on() } else { text_muted() }).w(64.))
                     .child(col().grow(1.).shrink().min_w(0.)
-                        .child(rune::text(r.model.label()).font(inter_style(14., 510.).lh(19.)).color(text_primary()))
+                        .child(rune::text(format!("{} · {}", r.model.label(), buadive_core::es::tr(if r.direct { "direct microphone" } else { "with Apple's filter" })))
+                            .font(inter_style(14., 510.).lh(19.)).color(text_primary()))
                         .child(rune::text(detail).font(inter_style(12.5, 420.).lh(17.)).color(text_dim())))
-                    .children((r.model == s.speech_model).then(|| field_label("In use"))));
+                    .children(r.is_in_use(s).then(|| field_label("In use"))));
             }
             if !report.learned.is_empty() {
                 body = body.child(field_label("I learned these names:")).child(line(report.learned.join("   ·   "), 13.5, text_primary()));
             }
             if !report.missed.is_empty() {
-                body = body.child(field_label("These still fail. Add another way to say them in My places, or read them again:"))
-                    .child(line(report.missed.join("\n"), 13., text_muted()));
+                body = body.child(field_label("These still fail. Choose Learn if you never say those words for anything else:"));
+                for (at, (missed, offer)) in report.missed.iter().enumerate() {
+                    body = body.child(row().key(format!("missed-{at}")).w_full().gap(12.).items_center()
+                        .child(col().grow(1.).shrink().min_w(0.).child(line(missed.clone(), 13., text_muted())))
+                        .children(offer.is_some().then(|| Button::new("Learn").variant(ButtonVariant::Neutral).control_size(ControlSize::Small)
+                            .on_press(move |s: &mut CompanionState| s.accept_lesson(at)).build(k))));
+                }
             }
-            let best = report.rows.first().filter(|r| r.model != s.speech_model).map(|r| r.model);
+            let best = report.rows.first().filter(|r| !r.is_in_use(s)).map(|r| (r.model, r.direct));
             body.child(buttons()
-                .children(best.map(|model| Button::new("Use the best one").variant(ButtonVariant::Contrast)
-                    .on_press(move |s: &mut CompanionState| s.choose_speech_model(model)).build(k).key("calibrate-use")))
+                .children(best.map(|(model, direct)| Button::new("Use the best one").variant(ButtonVariant::Contrast)
+                    .on_press(move |s: &mut CompanionState| s.use_calibrated(model, direct)).build(k).key("calibrate-use")))
                 .child(Button::new("Calibrate again").variant(ButtonVariant::Neutral)
                     .on_press(|s: &mut CompanionState| s.start_calibration()).build(k).key("calibrate-start"))
                 .child(Button::new("Close").variant(ButtonVariant::GhostMuted)
@@ -232,21 +290,21 @@ mod tests {
 
     #[test]
     fn a_comparison_rates_the_model_and_keeps_what_it_got_wrong() {
-        let take = |say: &str, goal| Take { phrase: Phrase { say: say.into(), goal }, pcm: vec![] };
+        let take = |say: &str, goal| Take { phrase: Phrase { say: say.into(), goal }, filtered: None, direct: None };
         let takes = [take("Abre HeyGen", Goal::Open("HeyGen".into())), take("Abre Finder", Goal::Open("Finder".into())),
-            take("La palabra es Marcela", Goal::Word("Marcela".into())), take("Nos vemos muy pronto", Goal::Sentence)];
-        let texts = ["Abre Heiran.", "Ahora Finder.", "La palabra es Marshall.", "Nos vemos muy tonto."].map(String::from);
+            take("Hoy trabajé con Marcela en la mañana", Goal::Word("Marcela".into())), take("Nos vemos muy pronto", Goal::Sentence)];
+        let texts = ["Abre Heiran.", "Ahora Finder.", "Hoy trabajé con Marshall en la mañana.", "Nos vemos muy tonto."].map(String::from);
         let mine = [Shortcut::parse("HeyGen | app.heygen.com").unwrap()];
         let mut words = vec![Word { text: "Marcela".into(), heard: vec![] }];
         let old = words.clone();
         let known = Known { mine: &mine, installed: &[], words: &old };
-        let row = rate(SpeechModel::Cohere2, &takes, &texts, 300, &known);
+        let row = rate(SpeechModel::Cohere2, false, &takes, &texts, 300, &known);
         assert_eq!((row.names, row.sentences, row.score), ((1, 3), 75, 43));
         let file = std::env::temp_dir().join(format!("superdive-calibrate-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&file);
         assert_eq!(learn(&takes, &[&texts, &texts], &known, &mut words, &file), ["heiran → HeyGen", "Marshall → Marcela"]);
         let mine = heard::with(&mine, &file);
-        let row = rate(SpeechModel::Cohere2, &takes, &texts, 300, &Known { mine: &mine, installed: &[], words: &words });
+        let row = rate(SpeechModel::Cohere2, false, &takes, &texts, 300, &Known { mine: &mine, installed: &[], words: &words });
         assert_eq!(row.names, (3, 3));
         let _ = std::fs::remove_file(file);
     }

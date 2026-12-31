@@ -2050,13 +2050,14 @@ pub fn render_headless_snap(out_path: &str, tab: ActiveTab, screen: &str) -> any
         }
         "calibrated" => {
             use settings::calibrate::{Calibrating, Report, Row};
-            let row = |model, score, names, sentences, ms| Row { model, score, names: (names, 16), sentences, ms };
+            let row = |model, direct, score, names, sentences, ms| Row { model, direct, score, names: (names, 16), sentences, ms };
             state.tab = ActiveTab::Models;
             state.settings_page = 1;
             state.calibrating = Calibrating::Done(Report {
-                rows: vec![row(SpeechModel::Cohere2, 91, 14, 97, 310), row(SpeechModel::ParakeetUltra, 84, 12, 96, 120), row(SpeechModel::Cohere2Nano, 73, 10, 90, 180)],
+                rows: vec![row(SpeechModel::Cohere2, true, 91, 14, 97, 115), row(SpeechModel::Cohere2Nano, true, 78, 11, 93, 108), row(SpeechModel::Cohere2, false, 43, 4, 90, 115), row(SpeechModel::Cohere2Nano, false, 32, 2, 86, 108)],
                 learned: vec!["heiran → HeyGen".into(), "Marshall → Marcela".into()],
-                missed: vec!["Abre Slack → “Veneza.”".into()],
+                missed: vec![("Abre UGM → “Padre Eugenio.”".into(), Some(buadive_core::calibration::Lesson::Word { text: "UGM".into(), heard: "Padre Eugenio".into(), sure: false })),
+                    ("Abre Slack → “Veneza.”".into(), None)],
             });
         }
         "places" => {
@@ -2064,7 +2065,7 @@ pub fn render_headless_snap(out_path: &str, tab: ActiveTab, screen: &str) -> any
             state.cfg_snapshot.voice.words[0].heard.push("Heiran".into());
             state.tab = ActiveTab::Models;
             state.settings_page = settings::model::PLACES_PAGE;
-            state.learned = vec![buadive_core::heard::Heard { said: "heian".into(), name: "HeyGen".into(), target: "https://app.heygen.com".into(), times: 2 }];
+            state.learned = vec![buadive_core::heard::Heard { said: "heian".into(), name: "HeyGen".into(), target: "https://app.heygen.com".into(), times: 2, whole: false }];
             state.cfg_snapshot.voice.shortcuts = ["Clientes, carpeta clientes | ~/Documents/Clientes", "Panel de ventas | ventas.example.com"]
                 .into_iter().filter_map(buadive_core::shortcuts::Shortcut::parse).collect();
         }

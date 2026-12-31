@@ -191,6 +191,19 @@ fn short(name: &str) -> Option<&str> {
     (out.len() >= 3 && out != name).then_some(out)
 }
 
+/// How Spanish speakers say "UGM": "u ge eme". Only for short names in capitals.
+pub(crate) fn spelled(name: &str) -> Option<String> {
+    if !(2..=5).contains(&name.len()) || !name.chars().all(|c| c.is_ascii_uppercase()) {
+        return None;
+    }
+    let letter = |c| match c {
+        'B' => "be", 'C' => "ce", 'D' => "de", 'F' => "efe", 'G' => "ge", 'H' => "ache", 'J' => "jota", 'K' => "ka", 'L' => "ele", 'M' => "eme",
+        'N' => "ene", 'P' => "pe", 'Q' => "cu", 'R' => "erre", 'S' => "ese", 'T' => "te", 'V' => "ve", 'W' => "doble ve", 'X' => "equis", 'Y' => "ye",
+        'Z' => "zeta", 'A' => "a", 'E' => "e", 'I' => "i", 'O' => "o", _ => "u",
+    };
+    Some(name.chars().map(letter).collect::<Vec<_>>().join(" "))
+}
+
 /// Whether hearing `heard` means one of the things that the folder or app `place` holds:
 /// "Abre el documento" is one document, not the Documents folder.
 fn is_one_of(heard: &str, place: &str) -> bool {
@@ -217,7 +230,7 @@ fn find_in(said: &str, mine: &[Shortcut], installed: &[String]) -> Option<(Strin
     let mut best: Option<(usize, &str, &str)> = None;
     let mut tied = false;
     for (name, aliases, target) in places(mine, installed) {
-        let Some(off) = std::iter::once(name).chain(aliases).map(sound)
+        let Some(off) = std::iter::once(name).chain(aliases).map(sound).chain(spelled(name).map(|s| sound(&s)))
             .filter_map(|s| {
                 let off = distance(&heard, &s);
                 (off <= slips(&s).min(slips(&heard)) && !is_one_of(&heard, &s)).then_some(off)
@@ -275,6 +288,11 @@ pub struct Spoken {
 /// verb when the name is clear ("Ahora Finder"), or the name when the verb is ("Abre el fikma").
 pub fn spoken(raw: &str, mine: &[Shortcut], installed: &[String]) -> Option<Spoken> {
     let found = |o: spanish::Opening, (name, place): (String, Destination)| Spoken { name, place, back: o.back, goes_on: o.goes_on };
+    // A whole sentence that this user's voice is known to turn into.
+    let whole = spanish::fold(raw).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    if let Some(s) = mine.iter().find(|s| s.aliases.iter().any(|a| a.strip_prefix('=').is_some_and(|said| said == whole))) {
+        return Some(Spoken { name: s.name.clone(), place: s.destination(), back: false, goes_on: false });
+    }
     if let Some(o) = spanish::opening(raw) {
         if let Some(hit) = find_in(&o.name, mine, installed) {
             // "Abre la firma" is about a signature. A brand after "la" has to match exactly.
