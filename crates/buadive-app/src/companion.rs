@@ -2049,18 +2049,19 @@ pub fn render_headless_snap(out_path: &str, tab: ActiveTab, screen: &str) -> any
         "calibrate" => {
             state.tab = ActiveTab::Models;
             state.settings_page = 1;
-            state.calibrating = settings::calibrate::Calibrating::Reading(buadive_core::calibration::Step { number: 3, total: 22, say: "Abre Final Cut".into() });
+            state.calibrating = settings::calibrate::Calibrating::Reading(buadive_core::calibration::Step { number: 3, total: 22, say: "Abre Final Cut".into(), cut: true });
         }
         "calibrated" => {
             use settings::calibrate::{Calibrating, Report, Row};
-            let row = |model, direct, score, names, sentences, ms| Row { model, direct, score, names: (names, 16), sentences, ms };
+            let row = |model, score, names, sentences, ms| Row { model, score, names: (names, 16), sentences, ms };
             state.tab = ActiveTab::Models;
             state.settings_page = 1;
             state.calibrating = Calibrating::Done(Report {
-                rows: vec![row(SpeechModel::Cohere2, true, 91, 14, 97, 115), row(SpeechModel::Cohere2Nano, true, 78, 11, 93, 108), row(SpeechModel::Cohere2, false, 43, 4, 90, 115), row(SpeechModel::Cohere2Nano, false, 32, 2, 86, 108)],
+                rows: vec![row(SpeechModel::Cohere2, 91, 14, 97, 115), row(SpeechModel::Cohere2Nano, 73, 10, 90, 108)],
                 learned: vec!["heiran → HeyGen".into(), "Marshall → Marcela".into()],
-                missed: vec![("Abre UGM → “Padre Eugenio.”".into(), Some(buadive_core::calibration::Lesson::Word { text: "UGM".into(), heard: "Padre Eugenio".into(), sure: false })),
+                missed: vec![("Abre UGN → “Padre Eugenio.”".into(), Some(buadive_core::calibration::Lesson::Word { text: "UGN".into(), heard: "Padre Eugenio".into(), sure: false })),
                     ("Abre Slack → “Veneza.”".into(), None)],
+                cuts: 1,
             });
         }
         "places" => {

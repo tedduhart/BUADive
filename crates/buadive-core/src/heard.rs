@@ -13,7 +13,7 @@ pub struct Heard {
     pub name: String,
     pub target: String,
     pub times: u32,
-    /// `said` is the whole sentence, verb included: "Padre Eugenio" for "Abre UGM".
+    /// `said` is the whole sentence, verb included: "Padre Eugenio" for "Abre UGN".
     #[serde(default)]
     pub whole: bool,
 }

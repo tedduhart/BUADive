@@ -26,6 +26,8 @@ pub struct VoiceUiState {
     pub monitoring: bool,
     /// What is said is typed where the cursor is.
     pub dictating: bool,
+    /// When the microphone last skipped part of a sentence.
+    pub cut_at: Option<Instant>,
     /// True when the local STT model was automatically unloaded after inactivity to free RAM.
     /// Pressing the mic shortcut reloads it seamlessly on demand.
     pub unloaded_idle: bool,
@@ -441,27 +443,13 @@ fn run_with_config(
                 let dev_name = device.name().unwrap_or_else(|_| "Default Mic".into());
                 #[cfg(target_os = "macos")]
                 let quiet = {
-                    if cfg.raw_microphone { quiet_mic = None; } else { prepare_quiet_mic(&mut quiet_mic, &dev_name); }
+                    prepare_quiet_mic(&mut quiet_mic, &dev_name);
                     quiet_mic.as_mut().map(|mic| mic.listen()).transpose()?
                 };
-                // While calibrating, the same words are also recorded the other way, to compare both.
                 #[cfg(target_os = "macos")]
-                let comparing = hub.calibration().is_on();
-                #[cfg(target_os = "macos")]
-                let mut other_quiet = (comparing && quiet.is_none()).then(|| crate::echo::QuietMic::new(&dev_name).ok()).flatten();
-                #[cfg(target_os = "macos")]
-                let other_quiet = other_quiet.as_mut().and_then(|mic| mic.listen().ok());
-                #[cfg(target_os = "macos")]
-                let other_plain = (comparing && quiet.is_some()).then(|| start_plain_mic(&device, &dev_name, false)
-                    .inspect_err(|e| tracing::warn!("The microphone can't be compared without its filter: {e:#}")).ok()).flatten();
-                #[cfg(target_os = "macos")]
-                let other_rx = other_quiet.as_ref().map(|mic| mic.audio()).or(other_plain.as_ref().map(|(_, rx)| rx));
+                let lost = quiet.as_ref().map(|mic| mic.lost());
                 #[cfg(not(target_os = "macos"))]
-                let other_rx = None;
-                #[cfg(target_os = "macos")]
-                let direct = quiet.is_none();
-                #[cfg(not(target_os = "macos"))]
-                let direct = true;
+                let lost = None;
                 #[cfg(target_os = "macos")]
                 let plain = if quiet.is_none() { Some(start_plain_mic(&device, &dev_name, cfg.raw_microphone)?) } else { None };
                 #[cfg(not(target_os = "macos"))]
@@ -489,8 +477,7 @@ fn run_with_config(
                     &mut selected_device,
                     cfg.wake_on_hey_dive,
                     pcm_rx,
-                    other_rx,
-                    direct,
+                    lost,
                     cfg.contextual_correction,
                     cfg.wait_for_end,
                     &cfg.shortcuts,
@@ -782,10 +769,8 @@ fn run_continuous_listening(
     selected_device: &mut Option<String>,
     wake_enabled: bool,
     pcm_rx: &mpsc::Receiver<Vec<f32>>,
-    // The same microphone the other way, only while calibrating.
-    other_rx: Option<&mpsc::Receiver<Vec<f32>>>,
-    // Whether `pcm_rx` comes straight from the microphone.
-    direct: bool,
+    // Milliseconds of sound that the microphone skipped so far, where that is known.
+    lost: Option<&std::sync::atomic::AtomicU32>,
     contextual_correction: bool,
     wait_for_end: bool,
     shortcuts: &[buadive_core::shortcuts::Shortcut],
@@ -802,9 +787,8 @@ fn run_continuous_listening(
     let mut utterance_pcm: Vec<f32> = Vec::with_capacity(16_000);
     let mut recording: Vec<f32> = Vec::new();
     let session_clock = Instant::now();
-    let mut other = crate::compare::SideRecording::default();
-    // Where the first sample of `pcm_rx` falls on `session_clock`.
-    let mut started: Option<i64> = None;
+    let lost_so_far = || lost.map_or(0, |ms| ms.load(Ordering::Relaxed));
+    let mut lost_before = lost_so_far();
     let session = crate::steerer::next_session();
     let mut utterance = session;
     let mut utterance_onset_ms: Option<u64> = None;
@@ -901,10 +885,6 @@ fn run_continuous_listening(
             }
         };
 
-        if let Some(rx) = other_rx {
-            for chunk in rx.try_iter() { other.push(&chunk, crate::compare::samples(session_clock.elapsed())); }
-        }
-        started.get_or_insert_with(|| crate::compare::samples(session_clock.elapsed()) - chunk.len() as i64);
         acc.extend_from_slice(&chunk);
         while acc.len() >= 512 {
             let frame: Vec<f32> = acc.drain(..512).collect();
@@ -956,6 +936,7 @@ fn run_continuous_listening(
                     last_partial.clear();
                     speech_frames = 0;
                     quiet_frames = 0;
+                    lost_before = lost_so_far();
 
                     // Replay ONLY unconsumed ring frames (up to 14 frames / ~448ms) so opening
                     // interruption syllables ("no, Ahmed") are never clipped or double-fed!
@@ -1234,6 +1215,16 @@ fn run_continuous_listening(
                 let in_audience = |_: &str| true;
 
                 if !calibrating { chosen_raw = buadive_core::words::fix(&chosen_raw, words); }
+                // Half a sentence makes the model guess. Obey it only if it still names something known.
+                let missing = lost_so_far().wrapping_sub(lost_before);
+                let cut = missing > 0;
+                if cut {
+                    tracing::warn!("The microphone skipped {missing} ms of this sentence");
+                    ui.write().cut_at = Some(Instant::now());
+                    let known = private || is_cancel_command(&chosen_raw) || buadive_core::spanish::command(&chosen_raw).is_some()
+                        || buadive_core::shortcuts::spoken(&chosen_raw, shortcuts, &[]).is_some();
+                    if !known { chosen_raw.clear(); }
+                }
                 if confirm_intercept.load(Ordering::Relaxed) {
                     if !chosen_raw.is_empty() {
                         *confirm_transcript.write() = chosen_raw.clone();
@@ -1244,11 +1235,7 @@ fn run_continuous_listening(
                         ui.write().partial_transcript.clear();
                     }
                 } else if calibrating {
-                    let mine = std::mem::take(&mut recording);
-                    let end = started.unwrap_or(0) + session_samples_16k as i64;
-                    let same = other_rx.and_then(|_| other.between(end - mine.len() as i64, end));
-                    let (filtered, unfiltered) = if direct { (same, Some(mine)) } else { (Some(mine), same) };
-                    hub.calibration().hear(&chosen_raw, filtered, unfiltered);
+                    hub.calibration().hear(&chosen_raw, std::mem::take(&mut recording), cut);
                     ui.write().partial_transcript.clear();
                 } else if chosen_raw.chars().any(char::is_alphanumeric) && speech_epoch == hub.cancel_epoch()
                     && let outcome = hub.dictation().hear(&chosen_raw) && outcome != Outcome::PassOn

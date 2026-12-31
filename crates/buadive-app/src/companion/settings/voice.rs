@@ -280,20 +280,6 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
     let dictation = PERSONAL.then(|| section_card("Dictation", col().w_full().gap(10.)
         .child(field_label("Click where you want to write and say “Modo dictado”. What you say is typed right there, without the model, until you say “Fin del dictado”."))
         .child(field_label("While dictating: “nueva línea”, “nuevo párrafo”, “punto y aparte”, “abre comillas”, “cierra comillas” and “borra eso”."))));
-    let controls = controls.children((PERSONAL && cfg!(any(target_os = "macos", test))).then(|| toggle_row(
-        "Direct microphone",
-        "Skips Apple's call filter, which can blur words. It also stops leaving out what this Mac plays, so pause videos while you talk. Calibrate your voice to see which one hears you better.",
-        s.cfg_snapshot.voice.raw_microphone,
-        "sw-direct-microphone",
-        |s: &mut CompanionState| {
-            s.cfg_snapshot.voice.raw_microphone = !s.cfg_snapshot.voice.raw_microphone;
-            s.commit_config(true);
-            if let Some(ref deps) = s.deps {
-                deps.voice.reload(s.cfg_snapshot.voice.clone());
-            }
-        },
-        k,
-    )));
     let calibration = PERSONAL.then(|| super::calibrate::calibration_card(s, k));
     col().w_full().gap(16.).child(input).children(calibration).children(dictation)
         .child(section_card("Voice and pointer", controls)).child(voice_card)

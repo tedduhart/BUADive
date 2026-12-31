@@ -71,7 +71,14 @@ pub fn fix(text: &str, words: &[Word]) -> String {
             let said = plain(&text[group[0].0..group[n - 1].1]);
             let exact = terms.iter().find(|(_, term, heard)| *term == said || heard.contains(&said));
             let exact = exact.or_else(|| terms.iter().find(|(w, ..)| shortcuts::spelled(&w.text)
-                .is_some_and(|s| shortcuts::sound(&s.replace(' ', "")) == shortcuts::sound(&said.replace(' ', "")))));
+                .is_some_and(|s| {
+                    // "Un GN" is what a quick "UGN" sounds like. Letters are compared as they are said.
+                    let letters: String = text[group[0].0..group[n - 1].1].split_whitespace()
+                        .map(|t| shortcuts::spelled(t).unwrap_or_else(|| plain(t))).collect::<String>().replace(' ', "");
+                    let (term, said) = (shortcuts::sound(&s.replace(' ', "")), shortcuts::sound(&letters));
+                    let slip = usize::from(w.text.len() >= 3 && n > 1);
+                    shortcuts::distance(&term, &said) <= slip
+                })));
             exact.or_else(|| terms.iter().find(|(_, term, _)| {
                 // In "a marcela" the name is already complete without its neighbour.
                 let whole_without = |rest: Option<(&str, &str)>, first: bool| rest
@@ -99,7 +106,7 @@ mod tests {
 
     fn mine() -> Vec<Word> {
         let mut words = Vec::new();
-        assert_eq!(add(&mut words, "Fidelizador, HeyGen, Marcela\nposgrado; After Effects, fidelizador, UGM"), 6);
+        assert_eq!(add(&mut words, "Fidelizador, HeyGen, Marcela\nposgrado; After Effects, fidelizador, UGN"), 6);
         words[0].text = "Fidelizador".into();
         words[1].heard.push("Heian".into());
         words
@@ -112,7 +119,7 @@ mod tests {
             ("Abre fidelisador, por favor.", "Abre Fidelizador, por favor."), ("El fideliza dor no carga.", "El Fidelizador no carga."),
             ("Hazlo en Heian y listo.", "Hazlo en HeyGen y listo."), ("Hazlo en hey gen.", "Hazlo en HeyGen."),
             ("El postgrado parte en marzo.", "El posgrado parte en marzo."), ("Llama a marcela.", "Llama a Marcela."), ("Dile a marsela que sí.", "Dile a Marcela que sí."),
-            ("Ábrelo en after efects.", "Ábrelo en After Effects."), ("Trabajo en la u ge eme.", "Trabajo en la UGM."),
+            ("Ábrelo en after efects.", "Ábrelo en After Effects."), ("Trabajo en la u ge ene.", "Trabajo en la UGN."), ("Yo trabajé con un GN ayer.", "Yo trabajé con UGN ayer."),
         ] {
             assert_eq!(fix(heard, &words), fixed);
         }
@@ -122,7 +129,7 @@ mod tests {
     fn other_words_stay_as_they_are() {
         let words = mine();
         for text in ["", "Los fidelizadores trabajan bien.", "Llama a Marcelo.", "Los posgrados son caros.", "Hay gente en la sala.",
-            "Después, efectos especiales.", "¿Qué tal?", "La marca es nueva.", "Fidelizar cuesta."] {
+            "Después, efectos especiales.", "¿Qué tal?", "La marca es nueva.", "Fidelizar cuesta.", "Compré un GMC rojo.", "Un gemelo es igual.", "Tengo un PC nuevo."] {
             assert_eq!(fix(text, &words), text);
         }
         assert_eq!(fix("fidelisador", &[]), "fidelisador");

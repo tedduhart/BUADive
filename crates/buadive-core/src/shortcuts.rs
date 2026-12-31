@@ -191,7 +191,7 @@ fn short(name: &str) -> Option<&str> {
     (out.len() >= 3 && out != name).then_some(out)
 }
 
-/// How Spanish speakers say "UGM": "u ge eme". Only for short names in capitals.
+/// How Spanish speakers say "UGN": "u ge ene". Only for short names in capitals.
 pub(crate) fn spelled(name: &str) -> Option<String> {
     if !(2..=5).contains(&name.len()) || !name.chars().all(|c| c.is_ascii_uppercase()) {
         return None;
@@ -284,6 +284,20 @@ pub struct Spoken {
     pub goes_on: bool,
 }
 
+/// "Ari, WhatsApp" and "Alguien WhatsApp": a quick "abre" turns into any short word with an A. Only
+/// for a whole sentence that ends in the exact name of a brand.
+fn after_a_blurred_verb(said: &str, mine: &[Shortcut], installed: &[String]) -> Option<Spoken> {
+    const MEANT: &[&str] = &["amo", "ama", "antes", "ante", "algun", "alguna", "aquel", "aquella", "aquella", "aun", "aqui", "asi", "alla", "ahi", "anda", "arriba", "abajo", "adios"];
+    let (first, name) = said.split_once(' ')?;
+    let blurred = (3..=7).contains(&first.len()) && first.starts_with(['a', 'h']) && first.trim_start_matches('h').starts_with('a') && !MEANT.contains(&first);
+    if !blurred || name.split(' ').count() > 3 {
+        return None;
+    }
+    let (found, place) = find_in(name, mine, installed)?;
+    let exact = std::iter::once(found.as_str()).chain(short(&found)).any(|n| sound(n) == sound(name));
+    (exact && !ORDINARY.contains(&found.as_str())).then_some(Spoken { name: found, place, back: false, goes_on: false })
+}
+
 /// The place that a spoken sentence asks to open, allowing for one part of it being misheard: the
 /// verb when the name is clear ("Ahora Finder"), or the name when the verb is ("Abre el fikma").
 pub fn spoken(raw: &str, mine: &[Shortcut], installed: &[String]) -> Option<Spoken> {
@@ -305,7 +319,7 @@ pub fn spoken(raw: &str, mine: &[Shortcut], installed: &[String]) -> Option<Spok
         }
         return nearest(&o.name, mine, installed).map(|hit| found(o, hit));
     }
-    let repaired = spanish::repair_opening(raw)?;
+    let Some(repaired) = spanish::repair_opening(raw) else { return after_a_blurred_verb(&whole, mine, installed) };
     let o = spanish::opening(&repaired).filter(|o| !o.goes_on)?;
     let hit = find_in(&o.name, mine, installed)?;
     // "Ahora el calendario" is something people say. "Ahora descargas" and "Ahora el Finder" aren't.
@@ -373,13 +387,14 @@ mod tests {
             ("Ahora Finder.", "Finder"), ("Vea Finder", "Finder"), ("Bea Finder", "Finder"), ("Ver Finder", "Finder"), ("Be a finder.", "Finder"),
             ("Abra el Finder", "Finder"), ("Ahora el Instagram.", "Instagram"), ("Vea Safari.", "Safari"), ("Ahora descargas.", "Descargas"),
             ("Abre Teams", "Microsoft Teams"), ("Vea Final Cut.", "Final Cut Pro"), ("Abre Fotochop", "Adobe Photoshop 2026"),
+            ("Ari, WhatsApp.", "WhatsApp"), ("¿Alguien WhatsApp?", "WhatsApp"), ("Audio WhatsApp.", "WhatsApp"), ("Hay WhatsApp", "WhatsApp"),
             ("Abre Kanva", "Canva"), ("Abre el eslac", "Slack"), ("Abre Chrome", "Chrome"),
         ] {
             assert_eq!(open(said).as_deref(), Some(name), "{said}");
         }
         for said in [
             "Ahora voy", "Ahora el calendario", "Ver la puerta", "Vea usted", "Abre la ventana", "Abre el documento", "Abre el mensaje", "Abre el banner",
-            "Abre el candado", "Abre el informe", "Ahora Finder no funciona", "Me gusta Instagram", "Estoy usando Teams", "Abre la firma", "",
+            "Abre el candado", "Abre el informe", "Ahora Finder no funciona", "Me gusta Instagram", "Estoy usando Teams", "Amo Spotify", "A Instagram", "Aquí WhatsApp", "Alguien quiere WhatsApp", "Uso Slack", "Hay notas", "Abre la firma", "",
         ] {
             assert_eq!(open(said), None, "{said}");
         }

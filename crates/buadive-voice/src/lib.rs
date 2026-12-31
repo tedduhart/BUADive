@@ -5,6 +5,8 @@ pub mod corrector;
 mod echo;
 pub mod ffi;
 mod leaving;
+#[cfg(any(target_os = "macos", test))]
+mod gaps;
 mod compare;
 #[cfg(windows)]
 pub mod raw_mic;

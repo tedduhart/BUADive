@@ -23,10 +23,7 @@ pub struct Phrase {
 #[derive(Debug, Clone)]
 pub struct Take {
     pub phrase: Phrase,
-    /// Through the system's call filter, which leaves out other sounds.
-    pub filtered: Option<Vec<f32>>,
-    /// Straight from the microphone.
-    pub direct: Option<Vec<f32>>,
+    pub pcm: Vec<f32>,
 }
 
 /// Shared by the voice thread, which records, and the window, which shows what to read.
@@ -37,6 +34,9 @@ struct Run {
     phrases: Vec<Phrase>,
     takes: Vec<Option<Take>>,
     touched: Instant,
+    /// How often the microphone skipped, and whether it did in the last try.
+    cuts: usize,
+    cut: bool,
 }
 
 /// A calibration that was left halfway must not keep the app from obeying.
@@ -49,11 +49,13 @@ pub struct Step {
     pub number: usize,
     pub total: usize,
     pub say: String,
+    /// The last try was cut short by the microphone.
+    pub cut: bool,
 }
 
 impl Calibration {
     pub fn start(&self, phrases: Vec<Phrase>) {
-        *self.0.lock() = (!phrases.is_empty()).then(|| Run { phrases, takes: Vec::new(), touched: Instant::now() });
+        *self.0.lock() = (!phrases.is_empty()).then(|| Run { phrases, takes: Vec::new(), touched: Instant::now(), cuts: 0, cut: false });
     }
 
     /// Whether what is heard now belongs here.
@@ -73,20 +75,27 @@ impl Calibration {
         let run = self.0.lock();
         let run = run.as_ref()?;
         let phrase = run.phrases.get(run.takes.len())?;
-        Some(Step { number: run.takes.len() + 1, total: run.phrases.len(), say: phrase.say.clone() })
+        Some(Step { number: run.takes.len() + 1, total: run.phrases.len(), say: phrase.say.clone(), cut: run.cut })
     }
 
     /// Keeps a recording of the current sentence. `text` only tells whether someone spoke.
-    pub fn hear(&self, text: &str, filtered: Option<Vec<f32>>, direct: Option<Vec<f32>>) {
+    /// `cut` means that the microphone skipped part of it, so it has to be read again.
+    pub fn hear(&self, text: &str, pcm: Vec<f32>, cut: bool) {
+        if cut {
+            if let Some(run) = self.0.lock().as_mut() {
+                (run.cuts, run.cut) = (run.cuts + 1, true);
+                run.touched = Instant::now();
+            }
+            return;
+        }
         // Half a second at 16 kHz. Anything shorter is a cough or a click.
-        let enough = |pcm: &Vec<f32>| pcm.len() >= 8_000;
-        let (filtered, direct) = (filtered.filter(enough), direct.filter(enough));
-        if filtered.is_none() && direct.is_none() || !text.chars().any(char::is_alphanumeric) {
+        if pcm.len() < 8_000 || !text.chars().any(char::is_alphanumeric) {
             return;
         }
         if let Some(run) = self.0.lock().as_mut() && let Some(phrase) = run.phrases.get(run.takes.len()) {
-            let take = Take { phrase: phrase.clone(), filtered, direct };
+            let take = Take { phrase: phrase.clone(), pcm };
             run.takes.push(Some(take));
+            run.cut = false;
             run.touched = Instant::now();
         }
     }
@@ -110,11 +119,12 @@ impl Calibration {
         *self.0.lock() = None;
     }
 
-    /// The recordings, once every sentence was read or skipped. Ends the calibration.
-    pub fn finish(&self) -> Option<Vec<Take>> {
+    /// The recordings, once every sentence was read or skipped, and how often the microphone
+    /// skipped. Ends the calibration.
+    pub fn finish(&self) -> Option<(Vec<Take>, usize)> {
         let mut run = self.0.lock();
         run.as_ref().filter(|r| r.takes.len() == r.phrases.len())?;
-        run.take().map(|r| r.takes.into_iter().flatten().collect())
+        run.take().map(|r| (r.takes.into_iter().flatten().collect(), r.cuts))
     }
 }
 
@@ -232,8 +242,9 @@ pub fn lesson(phrase: &Phrase, heard: &str, mine: &[Shortcut], installed: &[Stri
         Goal::Word(word) => {
             let tokens: Vec<(&str, String)> = heard.split_whitespace().map(|t| (t, plain(t).join(""))).filter(|t| !t.1.is_empty()).collect();
             let is = |at: usize, text: &str| tokens.get(at).is_some_and(|t| t.1 == text);
-            let start = (1..tokens.len()).find(|i| is(*i, "con") && tokens[i - 1].1.starts_with("trabaj"))? + 1;
-            let end = (start..tokens.len()).find(|i| is(*i, "en") && is(i + 1, "la") && is(i + 2, "manana"))?;
+            // The little words around it survive when the rest doesn't: "Fotografía con Haydn en alemán".
+            let start = (1..tokens.len()).find(|i| is(*i, "con"))? + 1;
+            let end = (start..tokens.len()).find(|i| is(*i, "en"))?;
             let said = tokens[start..end].iter().map(|t| t.0).collect::<Vec<_>>().join(" ");
             let said = said.trim_matches(|c: char| !c.is_alphanumeric()).to_owned();
             let fits = (3..=40).contains(&said.chars().count()) && end - start <= 4;
@@ -256,20 +267,22 @@ mod tests {
         let c = Calibration::default();
         assert!(!c.is_on() && c.finish().is_none());
         c.start(vec![Phrase { say: "Uno".into(), goal: Goal::Sentence }, Phrase { say: "Dos".into(), goal: Goal::Sentence }]);
-        assert_eq!(c.step(), Some(Step { number: 1, total: 2, say: "Uno".into() }));
-        c.hear("tos", Some(vec![0.; 100]), None);
-        c.hear("", Some(vec![0.; 9000]), None);
+        assert_eq!(c.step(), Some(Step { number: 1, total: 2, say: "Uno".into(), cut: false }));
+        c.hear("tos", vec![0.; 100], false);
+        c.hear("", vec![0.; 9000], false);
+        c.hear("u", vec![0.; 9000], true);
+        assert!(c.step().unwrap().cut);
         assert_eq!(c.step().unwrap().number, 1, "noise doesn't count");
-        c.hear("uno", Some(vec![0.; 9000]), Some(vec![0.; 100]));
+        c.hear("uno", vec![0.; 9000], false);
         assert_eq!(c.step().unwrap().say, "Dos");
         c.again();
         assert_eq!(c.step().unwrap().say, "Uno");
-        c.hear("uno", Some(vec![0.; 9000]), Some(vec![0.; 100]));
+        c.hear("uno", vec![0.; 9000], false);
         assert!(c.finish().is_none());
         c.skip();
         assert!(c.step().is_none() && c.is_on());
-        let takes = c.finish().unwrap();
-        assert!(takes.len() == 1 && takes[0].filtered.is_some() && takes[0].direct.is_none());
+        let (takes, cuts) = c.finish().unwrap();
+        assert_eq!((takes.len(), cuts), (1, 1));
         assert!(!c.is_on());
         c.start(vec![Phrase { say: "Uno".into(), goal: Goal::Sentence }]);
         assert!(c.is_on_at(Instant::now() + Duration::from_secs(60)));
@@ -310,26 +323,27 @@ mod tests {
             assert_eq!(lesson(&open, text, &mine, &[], &[]), None, "{text}");
         }
         // Transcripts of a real voice.
-        let ugm = [Shortcut::parse("UGM | ugm.example.com").unwrap(), Shortcut::parse("Fainder | Finder").unwrap()];
+        let ugn = [Shortcut::parse("UGN | ugn.example.com").unwrap(), Shortcut::parse("Fainder | Finder").unwrap()];
         let open = |name: &str| Phrase { say: format!("Abre {name}"), goal: Goal::Open(name.into()) };
-        assert_eq!(score(&open("Fainder"), "Abre Finder.", &ugm, &[], &[]), 100);
-        assert_eq!(score(&open("UGM"), "Abre u ge eme.", &ugm, &[], &[]), 100);
-        let Some(Lesson::Place(place)) = lesson(&open("UGM"), "Padre Eugenio.", &ugm, &[], &[]) else { panic!() };
+        assert_eq!(score(&open("Fainder"), "Abre Finder.", &ugn, &[], &[]), 100);
+        assert_eq!(score(&open("UGN"), "Abre u ge ene.", &ugn, &[], &[]), 100);
+        let Some(Lesson::Place(place)) = lesson(&open("UGN"), "Padre Eugenio.", &ugn, &[], &[]) else { panic!() };
         assert!(place.whole && place.said == "padre eugenio");
         assert!(!Lesson::Place(place).is_sure());
-        let taught = [ugm[0].clone(), Shortcut { aliases: vec!["=padre eugenio".into()], ..ugm[0].clone() }];
-        assert_eq!(shortcuts::spoken("¡Padre Eugenio!", &taught, &[]).map(|s| s.name).as_deref(), Some("UGM"));
+        let taught = [ugn[0].clone(), Shortcut { aliases: vec!["=padre eugenio".into()], ..ugn[0].clone() }];
+        assert_eq!(shortcuts::spoken("¡Padre Eugenio!", &taught, &[]).map(|s| s.name).as_deref(), Some("UGN"));
         for said in ["El padre Eugenio viene hoy", "Eugenio", "Padre"] {
             assert_eq!(shortcuts::spoken(said, &taught, &[]), None, "{said}");
         }
         for text in ["Beatriz.", "Sube el volumen", "Muchas gracias"] {
-            assert_eq!(lesson(&open("UGM"), text, &ugm, &[], &[]), None, "{text}");
+            assert_eq!(lesson(&open("UGN"), text, &ugn, &[], &[]), None, "{text}");
         }
         let word = Phrase { say: "Hoy trabajé con HeyGen en la mañana".into(), goal: Goal::Word("HeyGen".into()) };
         let learn = |text: &str| lesson(&word, text, &[], &[], &words());
         let taught = |heard: &str, sure| Some(Lesson::Word { text: "HeyGen".into(), heard: heard.into(), sure });
         assert_eq!(learn("Hoy trabajé con «Eigen» en la mañana."), taught("Eigen", true));
         assert_eq!(learn("Hoy trabajé con alguien en la mañana."), taught("alguien", false));
+        assert_eq!(learn("Fotografía con Haydn en alemán."), taught("Haydn", true));
         for text in ["Hoy trabajé con HeyGen en la mañana.", "Hoy trabajé en la mañana.", "Palabras, papá.", ""] {
             assert_eq!(learn(text), None, "{text}");
         }
