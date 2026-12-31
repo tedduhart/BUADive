@@ -63,6 +63,7 @@ const COMMON: &[(&str, &[&str], &str)] = &[
     ("Safari", &[], "Safari"),
     ("Chrome", &["google chrome", "crom"], "Google Chrome"),
     ("Finder", &["el finder", "fainder"], "Finder"),
+    ("Reloj", &[], "Clock"),
     ("Ajustes", &["ajustes del sistema", "configuracion", "preferencias"], "System Settings"),
     ("Descargas", &[], "Downloads"),
     ("Documentos", &[], "Documents"),
@@ -71,7 +72,7 @@ const COMMON: &[(&str, &[&str], &str)] = &[
 
 /// Common places whose name is an everyday word.
 const ORDINARY: &[&str] = &["Calculadora", "Notas", "Calendario", "Correo", "Mensajes", "Fotos", "Recordatorios", "Mapas",
-    "Contactos", "Ajustes", "Descargas", "Documentos", "Escritorio"];
+    "Contactos", "Reloj", "Ajustes", "Descargas", "Documentos", "Escritorio"];
 
 const FOLDERS: &[&str] = &["downloads", "documents", "desktop", "pictures", "movies"];
 
@@ -213,7 +214,9 @@ fn is_one_of(heard: &str, place: &str) -> bool {
 /// Every place: the user's own, the common ones, then the apps installed on this computer.
 fn places<'a>(mine: &'a [Shortcut], installed: &'a [String]) -> impl Iterator<Item = (&'a str, Vec<&'a str>, &'a str)> {
     mine.iter().map(|s| (s.name.as_str(), s.aliases.iter().map(String::as_str).chain(short(&s.name)).collect(), s.target.as_str()))
-        .chain(COMMON.iter().map(|(name, aliases, target)| (*name, aliases.to_vec(), *target)))
+        // The user's own address for "Claude" also counts for the ways it is misheard.
+        .chain(COMMON.iter().map(|(name, aliases, target)| (*name, aliases.to_vec(),
+            mine.iter().find(|s| s.name.eq_ignore_ascii_case(name)).map_or(*target, |s| s.target.as_str()))))
         .chain(installed.iter().map(|app| (app.as_str(), short(app).into_iter().collect(), app.as_str())))
 }
 
@@ -275,6 +278,11 @@ fn nearest(said: &str, mine: &[Shortcut], installed: &[String]) -> Option<(Strin
 const NEAR: usize = 20;
 const APART: usize = 6;
 
+/// What speech models write for "Claude" said in Spanish, right after "abre". A Mac has an app called
+/// Clock, which Spanish speakers call "el reloj". Only these exact words, because "Claro" is a company.
+const CLAUDE: &[&str] = &["clock", "cloud", "club", "clo", "claw", "clod", "clot", "clog", "clon", "clone", "clones", "claud", "clau", "clow",
+    "klaus", "claus", "crow", "glo", "cloro", "clavo", "cloude", "clode", "cloth", "clout"];
+
 /// A place asked for out loud.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spoken {
@@ -282,6 +290,14 @@ pub struct Spoken {
     pub place: Destination,
     pub back: bool,
     pub goes_on: bool,
+}
+
+fn meant_claude(asked: &mut spanish::Opening, mine: &[Shortcut]) {
+    let own = mine.iter().any(|s| std::iter::once(&s.name).chain(&s.aliases).any(|n| spanish::fold(n) == asked.name));
+    if CLAUDE.contains(&asked.name.as_str()) && !own {
+        asked.name = "claude".into();
+        asked.noun = false;
+    }
 }
 
 /// "Ari, WhatsApp" and "Alguien WhatsApp": a quick "abre" turns into any short word with an A. Only
@@ -307,11 +323,17 @@ pub fn spoken(raw: &str, mine: &[Shortcut], installed: &[String]) -> Option<Spok
     if let Some(s) = mine.iter().find(|s| s.aliases.iter().any(|a| a.strip_prefix('=').is_some_and(|said| said == whole))) {
         return Some(Spoken { name: s.name.clone(), place: s.destination(), back: false, goes_on: false });
     }
-    if let Some(o) = spanish::opening(raw) {
+    if let Some(mut o) = spanish::opening(raw) {
+        // "WhatsApp web" is WhatsApp, unless the user has a place with that name.
+        meant_claude(&mut o, mine);
+        if find_in(&o.name, mine, installed).is_none() && let Some(name) = ON_THE_WEB.iter().find_map(|end| o.name.strip_suffix(end)) {
+            o.name = name.trim().to_owned();
+        }
         if let Some(hit) = find_in(&o.name, mine, installed) {
             // "Abre la firma" is about a signature. A brand after "la" has to match exactly.
             let exact = std::iter::once(hit.0.as_str()).chain(short(&hit.0)).any(|n| sound(n) == sound(&o.name));
-            let expected = !o.noun || exact || ORDINARY.contains(&hit.0.as_str()) || mine.iter().any(|m| m.name == hit.0);
+            let expected = !o.noun || exact || ORDINARY.contains(&hit.0.as_str()) 
+                || (mine.iter().any(|m| m.name == hit.0) && !COMMON.iter().any(|c| c.0.eq_ignore_ascii_case(&hit.0)));
             return expected.then(|| found(o, hit));
         }
         if o.noun || o.goes_on {
@@ -320,7 +342,8 @@ pub fn spoken(raw: &str, mine: &[Shortcut], installed: &[String]) -> Option<Spok
         return nearest(&o.name, mine, installed).map(|hit| found(o, hit));
     }
     let Some(repaired) = spanish::repair_opening(raw) else { return after_a_blurred_verb(&whole, mine, installed) };
-    let o = spanish::opening(&repaired).filter(|o| !o.goes_on)?;
+    let mut o = spanish::opening(&repaired).filter(|o| !o.goes_on)?;
+    meant_claude(&mut o, mine);
     let hit = find_in(&o.name, mine, installed)?;
     // "Ahora el calendario" is something people say. "Ahora descargas" and "Ahora el Finder" aren't.
     if (o.noun || repaired.starts_with("abre el ")) && ORDINARY.contains(&hit.0.as_str()) {
@@ -329,14 +352,39 @@ pub fn spoken(raw: &str, mine: &[Shortcut], installed: &[String]) -> Option<Spok
     Some(found(o, hit))
 }
 
+/// An address without what doesn't matter: "chatgpt.com" for "https://www.chatgpt.com/".
+fn plain_address(url: &str) -> String {
+    let url = url.trim_end_matches('/').to_ascii_lowercase();
+    let url = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(&url);
+    url.strip_prefix("www.").unwrap_or(url).to_owned()
+}
+
+/// Said at the end of "Abre WhatsApp web" or "Abre ChatGPT en Chrome".
+const ON_THE_WEB: &[&str] = &[" web", " en la web", " en chrome", " en google chrome", " en safari", " en el navegador", " en internet", " en el browser"];
+
+/// Whether the user asked for the site and not for the app.
+pub fn wants_the_site(said: &str) -> bool {
+    let said = spanish::fold(said);
+    let said = said.trim().trim_end_matches(|c: char| !c.is_alphanumeric());
+    ON_THE_WEB.iter().any(|end| said.ends_with(end)) || said.split(' ').any(|w| matches!(w, "pagina" | "sitio" | "website" | "browser"))
+}
+
+/// The installed app of a well-known site, when `url` is its front page. A page inside the site has
+/// no counterpart in the app. Google's apps on a computer only sync files, so they don't count.
+pub fn app_of_site(url: &str, installed: &[String]) -> Option<String> {
+    let letters = |s: &str| spanish::fold(s).chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let url = plain_address(url);
+    // Other front pages of the same service.
+    let url = match url.as_str() { "whatsapp.com" => "web.whatsapp.com", "chat.openai.com" => "chatgpt.com", "claude.com" => "claude.ai", url => url };
+    let (name, ..) = COMMON.iter().find(|(name, _, target)| !name.starts_with("Google") && plain_address(target) == url)?;
+    // WhatsApp's name starts with an invisible mark on a Mac.
+    installed.iter().any(|app| letters(app) == letters(name)).then(|| (*name).to_owned())
+}
+
 /// The known place at this address or path. A page inside a site is not the site.
 pub(crate) fn holding(place: &Destination, mine: &[Shortcut]) -> Option<(String, Destination)> {
     let plain = |d: &Destination| match d {
-        Destination::Url(u) => {
-            let u = u.trim_end_matches('/').to_ascii_lowercase();
-            let u = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://")).unwrap_or(&u);
-            u.strip_prefix("www.").unwrap_or(u).to_owned()
-        }
+        Destination::Url(u) => plain_address(u),
         Destination::Path(p) | Destination::App(p) => p.trim_end_matches('/').to_ascii_lowercase(),
     };
     places(mine, &[]).map(|(name, _, target)| (name.to_owned(), destination(target)))
@@ -398,6 +446,43 @@ mod tests {
         ] {
             assert_eq!(open(said), None, "{said}");
         }
+    }
+
+    #[test]
+    fn claude_is_not_a_clock() {
+        let installed: Vec<String> = ["Clock", "Claude"].map(String::from).into();
+        let open = |said: &str, mine: &[Shortcut]| spoken(said, mine, &installed).map(|s| s.name);
+        for said in ["Abre Claude", "Abre Clock.", "Abre el clo.", "Abre Cloud", "Abre cloro.", "Ahora Clock", "Abre el club."] {
+            assert_eq!(open(said, &[]).as_deref(), Some("Claude"), "{said}");
+        }
+        assert_eq!(open("Abre el reloj", &[]).as_deref(), Some("Reloj"));
+        for said in ["Abre Claro", "El club está cerrado", "Compra cloro", "Abre la clave"] {
+            assert_eq!(open(said, &[]), None, "{said}");
+        }
+        let figma = [Shortcut::parse("Figma | figma.com/files").unwrap()];
+        assert_eq!(spoken("Abre la firma", &figma, &[]), None);
+        assert_eq!(spoken("Abre Figma", &figma, &[]).unwrap().place, Destination::Url("https://figma.com/files".into()));
+        // The user's own names win, and so does their address for Claude.
+        let mine = ["Club | club.example.com", "Claude | claude.ai/projects"].map(|l| Shortcut::parse(l).unwrap());
+        assert_eq!(open("Abre el club", &mine).as_deref(), Some("Club"));
+        assert_eq!(spoken("Abre Clock", &mine, &installed).unwrap().place, Destination::Url("https://claude.ai/projects".into()));
+    }
+
+    #[test]
+    fn an_installed_app_is_preferred_to_its_site() {
+        let installed: Vec<String> = ["ChatGPT", "\u{200e}WhatsApp", "Google Drive", "Clock"].map(String::from).into();
+        let app = |url: &str| app_of_site(url, &installed);
+        assert_eq!(app("https://chatgpt.com/").as_deref(), Some("ChatGPT"));
+        assert_eq!(app("https://web.whatsapp.com").as_deref(), Some("WhatsApp"));
+        assert_eq!(app("https://www.whatsapp.com/").as_deref(), Some("WhatsApp"));
+        for url in ["https://chatgpt.com/c/123", "https://drive.google.com/", "https://claude.ai/", "https://chatgpt.com.example.com/", ""] {
+            assert_eq!(app(url), None, "{url}");
+        }
+        for said in ["Abre WhatsApp web", "Abre ChatGPT en Chrome.", "Abre la página de ChatGPT", "Abre Claude en el navegador"] {
+            assert!(wants_the_site(said), "{said}");
+            assert!(matches!(spoken(said, &[], &installed).map(|s| s.place), Some(Destination::Url(_))), "{said}");
+        }
+        assert!(!wants_the_site("Abre WhatsApp") && !wants_the_site("Abre ChatGPT."));
     }
 
     #[test]

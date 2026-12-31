@@ -849,6 +849,33 @@ pub fn shortcut(input: &buadive_core::SteerEvent, mine: &[buadive_core::shortcut
     Some(LocalLaunch { tool, args, has_trailing_clause: wanted.goes_on })
 }
 
+/// The installed app in place of its site, unless the user asked for the site.
+pub fn prefer_app(launch: LocalLaunch, said: &str, installed: &[String]) -> LocalLaunch {
+    let url = match launch.tool {
+        "open_url" => launch.args["url"].as_str(),
+        "switch_tab" => launch.args["fallback_url"].as_str(),
+        _ => None,
+    };
+    match url.filter(|_| !buadive_core::shortcuts::wants_the_site(said)).and_then(|url| buadive_core::shortcuts::app_of_site(url, installed)) {
+        Some(app) => LocalLaunch { tool: "open_app", args: json!({"app": app}), has_trailing_clause: launch.has_trailing_clause },
+        None => launch,
+    }
+}
+
+#[test]
+fn sites_open_in_their_app_when_it_is_installed() {
+    let installed = ["ChatGPT".to_string(), "\u{200e}WhatsApp".to_string()];
+    let open = |said: &str| {
+        let launch = shortcut(&buadive_core::SteerEvent::voice_final(said, 2), &[], &installed).unwrap();
+        let launch = prefer_app(launch, said, &installed);
+        (launch.tool, launch.args["app"].as_str().map(String::from))
+    };
+    assert_eq!(open("Abre ChatGPT"), ("open_app", Some("ChatGPT".into())));
+    assert_eq!(open("Vuelve a WhatsApp"), ("open_app", Some("WhatsApp".into())));
+    assert_eq!(open("Abre WhatsApp web"), ("open_url", None));
+    assert_eq!(open("Abre YouTube"), ("open_url", None));
+}
+
 /// Dispatches unambiguous launches immediately — including mid-sentence prefixes like
 /// "open google docs and", "open calculator and", or "open blender, delete the cube"
 /// so the browser or desktop app opens in <25ms WHILE the user keeps speaking!

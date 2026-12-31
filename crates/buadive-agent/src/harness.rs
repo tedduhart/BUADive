@@ -1511,6 +1511,11 @@ impl AgentHarness {
                         && input.pointer.is_none() && round == 1 && !first_dispatch_recorded => self.menu_launch(&input.text).await,
                     direct => direct,
                 };
+                let direct = match direct {
+                    Some(launch) if cfg!(target_os = "macos") && matches!(launch.tool, "open_url" | "switch_tab") =>
+                        Some(crate::local::prefer_app(launch, &input.text, &self.installed_names())),
+                    direct => direct,
+                };
                 // Opening a terminal or another gated target goes to the planner, which asks first.
                 let direct = direct.filter(|d| !cfg.confirm_dialog_enabled
                     || self.executor.approval_label(d.tool, &d.args, last_snap.as_ref()).is_none());
