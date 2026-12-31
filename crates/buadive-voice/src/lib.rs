@@ -8,6 +8,7 @@ mod leaving;
 #[cfg(any(target_os = "macos", test))]
 mod gaps;
 mod compare;
+mod examples;
 #[cfg(windows)]
 pub mod raw_mic;
 pub mod resampler;
@@ -25,6 +26,7 @@ pub use corrector::{ContextSpeechCorrector, CorrectionContext, CorrectionOutcome
 #[cfg(target_os = "macos")]
 pub use echo::{microphone_access, show_microphone_modes};
 pub use compare::{sound, transcribe_all};
+pub use examples::{wav, Examples};
 pub use ffi::TranscribeEngine;
 pub use resampler::Resampler16k;
 pub use ring::{AudioRingBuffer, TimestampedFrame};

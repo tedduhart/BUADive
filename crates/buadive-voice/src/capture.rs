@@ -311,6 +311,9 @@ fn run_with_config(
         cfg.speaker_threshold,
         profile,
     );
+    // Recordings that the user chose to keep, for the models that were tested with them.
+    let examples = (cfg.cohere_spanish && buadive_core::SpeechModel::from_path(&cfg.stt_model_path).is_cohere())
+        .then(|| crate::Examples::load(&crate::Examples::path()).ok()).flatten();
     let mut engine: Option<TranscribeEngine> = None;
     let mut active_backend_label = String::new();
     let mut unloaded_for_idle = false;
@@ -482,6 +485,7 @@ fn run_with_config(
                     cfg.wait_for_end,
                     &cfg.shortcuts,
                     &cfg.words,
+                    examples.as_ref(),
                     corrector,
                     &speaker_verifier,
                     speech_guard,
@@ -775,6 +779,7 @@ fn run_continuous_listening(
     wait_for_end: bool,
     shortcuts: &[buadive_core::shortcuts::Shortcut],
     words: &[buadive_core::words::Word],
+    examples: Option<&crate::Examples>,
     corrector: &ContextSpeechCorrector,
     speaker_verifier: &SpeakerVerifier,
     speech_guard: &SpeechFeedbackGuard,
@@ -942,7 +947,7 @@ fn run_continuous_listening(
                     // interruption syllables ("no, Ahmed") are never clipped or double-fed!
                     let lead = ring.take_unconsumed_pcm(14);
                     recording.clear();
-                    if calibrating { recording.extend_from_slice(&lead); }
+                    recording.extend_from_slice(&lead);
                     if !lead.is_empty() {
                         if utterance_pcm.len() < 48_000 {
                             utterance_pcm.extend_from_slice(&lead);
@@ -966,7 +971,7 @@ fn run_continuous_listening(
             }
             ring.mark_consumed(frame_seq);
             // Twenty seconds are plenty for one sentence.
-            if calibrating && recording.len() < 320_000 { recording.extend_from_slice(&frame); }
+            if recording.len() < 320_000 { recording.extend_from_slice(&frame); }
             if voiced && utterance_pcm.len() < 48_000 {
                 utterance_pcm.extend_from_slice(&frame);
             }
@@ -1215,15 +1220,23 @@ fn run_continuous_listening(
                 let in_audience = |_: &str| true;
 
                 if !calibrating { chosen_raw = buadive_core::words::fix(&chosen_raw, words); }
+                // Known commands act at once. Anything else is heard again after the user's own examples.
+                let is_known = |text: &str| is_cancel_command(text) || buadive_core::spanish::command(text).is_some()
+                    || buadive_core::shortcuts::spoken(text, shortcuts, &[]).is_some();
+                if let Some(examples) = examples && !calibrating && recording.len() < 240_000
+                    && chosen_raw.chars().any(char::is_alphanumeric) && !is_known(&chosen_raw)
+                    && let Ok(heard) = stt.hear(&examples.before(&recording))
+                    && let Some(better) = examples.after(&heard)
+                {
+                    chosen_raw = buadive_core::words::fix(&better, words);
+                }
                 // Half a sentence makes the model guess. Obey it only if it still names something known.
                 let missing = lost_so_far().wrapping_sub(lost_before);
                 let cut = missing > 0;
                 if cut {
                     tracing::warn!("The microphone skipped {missing} ms of this sentence");
                     ui.write().cut_at = Some(Instant::now());
-                    let known = private || is_cancel_command(&chosen_raw) || buadive_core::spanish::command(&chosen_raw).is_some()
-                        || buadive_core::shortcuts::spoken(&chosen_raw, shortcuts, &[]).is_some();
-                    if !known { chosen_raw.clear(); }
+                    if !private && !is_known(&chosen_raw) { chosen_raw.clear(); }
                 }
                 if confirm_intercept.load(Ordering::Relaxed) {
                     if !chosen_raw.is_empty() {

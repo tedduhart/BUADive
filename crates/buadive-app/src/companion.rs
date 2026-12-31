@@ -258,6 +258,8 @@ pub struct CompanionState {
     hotkey_edit: TextEdit,
     calibrating: settings::calibrate::Calibrating,
     evidence: Option<settings::calibrate::Evidence>,
+    /// Sentences of the user are kept to give the speech model context.
+    has_examples: bool,
     /// The microphone was only turned on to calibrate.
     mic_for_calibration: bool,
     new_words: TextEdit,
@@ -350,6 +352,7 @@ impl CompanionState {
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
             calibrating: settings::calibrate::Calibrating::No,
             evidence: None,
+            has_examples: buadive_voice::Examples::path().is_file(),
             mic_for_calibration: false,
             new_words: TextEdit::new(""),
             learned: Vec::new(),
@@ -508,6 +511,7 @@ impl CompanionState {
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
             calibrating: settings::calibrate::Calibrating::No,
             evidence: None,
+            has_examples: false,
             mic_for_calibration: false,
             new_words: TextEdit::new(""),
             learned: Vec::new(),
@@ -2062,6 +2066,7 @@ pub fn render_headless_snap(out_path: &str, tab: ActiveTab, screen: &str) -> any
                 missed: vec![("Abre UGN → “Padre Eugenio.”".into(), Some(buadive_core::calibration::Lesson::Word { text: "UGN".into(), heard: "Padre Eugenio".into(), sure: false })),
                     ("Abre Slack → “Veneza.”".into(), None)],
                 cuts: 1,
+                with_examples: Some((row(SpeechModel::Cohere2, 99, 16, 98, 290), vec!["Abre Chrome".into(), "Abre Final Cut".into(), "Hoy trabajé con Marcela en la mañana".into()])),
             });
         }
         "places" => {

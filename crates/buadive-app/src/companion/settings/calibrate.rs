@@ -1,5 +1,6 @@
 //! "Calibrate my voice": read aloud, compare the installed speech models, learn the names.
 use super::super::*;
+use buadive_voice::Examples;
 use buadive_core::{calibration::{self, Goal, Lesson, Step, Take}, heard, shortcuts::Shortcut, words::Word};
 
 #[derive(Clone, PartialEq)]
@@ -33,6 +34,8 @@ pub(crate) struct Report {
     pub missed: Vec<(String, Option<Lesson>)>,
     /// How often the microphone skipped part of a sentence.
     pub cuts: usize,
+    /// How the best model does after hearing some of these recordings, and what they say.
+    pub with_examples: Option<(Row, Vec<String>)>,
 }
 
 /// Everything behind a report. It stays in memory unless the user saves it.
@@ -40,23 +43,7 @@ pub(crate) struct Evidence {
     takes: Vec<Take>,
     heard: Vec<(Row, Vec<String>)>,
     cuts: usize,
-}
-
-fn wav(pcm: &[f32]) -> Vec<u8> {
-    let size = pcm.len() as u32 * 2;
-    let mut out = Vec::with_capacity(44 + size as usize);
-    out.extend(b"RIFF");
-    out.extend((36 + size).to_le_bytes());
-    out.extend(b"WAVEfmt ");
-    out.extend(16u32.to_le_bytes());
-    // PCM, one channel, 16 kHz, 32,000 bytes per second, two bytes per sample.
-    for half in [1u16, 1] { out.extend(half.to_le_bytes()); }
-    for whole in [16_000u32, 32_000] { out.extend(whole.to_le_bytes()); }
-    for half in [2u16, 16] { out.extend(half.to_le_bytes()); }
-    out.extend(b"data");
-    out.extend(size.to_le_bytes());
-    out.extend(pcm.iter().flat_map(|s| ((s.clamp(-1., 1.) * 32_767.) as i16).to_le_bytes()));
-    out
+    examples: Option<Examples>,
 }
 
 impl Evidence {
@@ -86,7 +73,7 @@ impl Evidence {
         zip.write_all(self.summary(microphone).as_bytes())?;
         for (at, take) in self.takes.iter().enumerate() {
             zip.start_file(format!("{:02}.wav", at + 1), options)?;
-            zip.write_all(&wav(&take.pcm))?;
+            zip.write_all(&buadive_voice::wav(&take.pcm))?;
         }
         std::fs::write(&path, zip.finish()?.into_inner())?;
         Ok(path)
@@ -113,6 +100,27 @@ fn rate(model: SpeechModel, takes: &[Take], texts: &[String], ms: u64, known: &K
         names: (names.iter().filter(|s| **s == 100).count(), names.len()),
         sentences: mean(scores.iter().filter(|s| s.0).map(|s| s.1).collect()),
     }
+}
+
+fn plain(text: &str) -> String {
+    let folded = buadive_core::spanish::fold(text);
+    folded.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// The recordings that give the most context: two commands and a sentence with one of the user's
+/// words, the first that the model wrote exactly. More of them didn't help.
+fn best_examples(takes: &[Take], texts: &[String], known: &Known) -> Vec<usize> {
+    let exact = |i: &usize| plain(&takes[*i].phrase.say) == plain(&texts[*i]);
+    let all = || (0..takes.len()).filter(exact);
+    let mut chosen: Vec<usize> = all().filter(|i| matches!(takes[*i].phrase.goal, Goal::Open(_))).collect();
+    chosen.sort_by_key(|i| takes[*i].pcm.len());
+    chosen.truncate(2);
+    // Best of all a word that failed somewhere else, such as a place that was not understood.
+    let failed = |word: &str| takes.iter().zip(texts).any(|(t, text)| matches!(&t.phrase.goal, Goal::Open(name) if plain(name) == plain(word))
+        && calibration::score(&t.phrase, text, known.mine, known.installed, known.words) == 0);
+    let words: Vec<(usize, bool)> = all().filter_map(|i| match &takes[i].phrase.goal { Goal::Word(w) => Some((i, failed(w))), _ => None }).collect();
+    chosen.extend(words.iter().find(|w| w.1).or(words.first()).map(|w| w.0));
+    if chosen.len() < 2 { Vec::new() } else { chosen }
 }
 
 /// Learns from what the model in use and the best one got wrong, and saves it.
@@ -194,6 +202,25 @@ impl CompanionState {
         });
     }
 
+    fn use_examples(&mut self) {
+        let Some(examples) = self.evidence.as_ref().and_then(|e| e.examples.as_ref()) else { return };
+        match examples.save(&Examples::path()) {
+            Ok(()) => {
+                self.has_examples = true;
+                self.toast = Some("Using your voice as an example.".into());
+                if let Some(deps) = &self.deps { deps.voice.reload(self.cfg_snapshot.voice.clone()); }
+            }
+            Err(error) => self.toast = Some(format!("Could not save the recordings. {error}")),
+        }
+    }
+
+    fn forget_examples(&mut self) {
+        Examples::forget(&Examples::path());
+        self.has_examples = false;
+        self.toast = Some("Deleted.".into());
+        if let Some(deps) = &self.deps { deps.voice.reload(self.cfg_snapshot.voice.clone()); }
+    }
+
     fn end_calibration_mic(&mut self) {
         if std::mem::take(&mut self.mic_for_calibration) && let Some(deps) = &self.deps {
             deps.voice.stop_listening();
@@ -238,6 +265,22 @@ impl CompanionState {
                 return;
             };
             let file = heard::path();
+            // Hear everything once more after the examples, except the examples themselves.
+            let chosen = best_examples(&takes, best_texts, &known);
+            let examples = Examples::new(&chosen.iter().map(|i| (takes[*i].phrase.say.as_str(), takes[*i].pcm.as_slice())).collect::<Vec<_>>())
+                .filter(|_| best.model.is_cohere());
+            let with_examples = examples.as_ref().and_then(|examples| {
+                let path = best.model.installed_path()?;
+                let joined: Vec<Vec<f32>> = takes.iter().map(|t| examples.before(&t.pcm)).collect();
+                let config = buadive_core::VoiceConfig { stt_model_path: path, ..voice.clone() };
+                let (texts, ms) = buadive_voice::transcribe_all(&config, &joined.iter().map(Vec::as_slice).collect::<Vec<_>>(), || {}).ok()?;
+                let texts: Vec<String> = texts.iter().enumerate().map(|(i, text)| {
+                    // As while listening: a place that was understood is opened at once.
+                    let done = chosen.contains(&i) || buadive_core::shortcuts::spoken(&best_texts[i], known.mine, known.installed).is_some();
+                    if done { best_texts[i].clone() } else { examples.after(text).unwrap_or_else(|| best_texts[i].clone()) }
+                }).collect();
+                Some((rate(best.model, &takes, &texts, best.ms + ms, &known), examples.says.clone()))
+            }).filter(|(row, _)| row.score > best.score);
             let mut words = voice.words.clone();
             let used: Vec<&[String]> = heard_by.iter().filter(|(r, _)| r.model == best.model || r.model == current).map(|(_, t)| t.as_slice()).collect();
             let learned = learn(&takes, &used, &known, &mut words, &file);
@@ -249,8 +292,8 @@ impl CompanionState {
                     let offer = calibration::lesson(&t.phrase, text, after.mine, after.installed, after.words);
                     (format!("{} → “{text}”", t.phrase.say), offer)
                 }).collect();
-            let report = Report { rows: heard_by.iter().map(|(r, _)| r.clone()).collect(), learned, missed, cuts };
-            let evidence = Evidence { takes, heard: heard_by, cuts };
+            let report = Report { rows: heard_by.iter().map(|(r, _)| r.clone()).collect(), learned, missed, cuts, with_examples };
+            let evidence = Evidence { takes, heard: heard_by, cuts, examples };
             handle.update(move |s, _| {
                 s.calibrating = Calibrating::Done(report);
                 s.evidence = Some(evidence);
@@ -265,6 +308,14 @@ impl CompanionState {
     }
 }
 
+fn row_line(score: &str, title: &str, detail: &str, color: Color) -> El {
+    row().w_full().gap(12.).items_center()
+        .child(rune::text(score.to_owned()).font(inter_style(20., 620.).lh(26.)).color(color).w(64.))
+        .child(col().grow(1.).shrink().min_w(0.)
+            .child(rune::text(title.to_owned()).font(inter_style(14., 510.).lh(19.)).color(text_primary()))
+            .child(rune::text(detail.to_owned()).font(inter_style(12.5, 420.).lh(17.)).color(text_dim())))
+}
+
 pub(super) fn calibration_card(s: &CompanionState, k: &Kit) -> El {
     let line = |t: String, size: f32, color: Color| rune::text(t).w_full().wrap().font(inter_style(size, 460.).lh(size * 1.45)).color(color);
     let buttons = || row().w_full().gap(8.).flex_wrap();
@@ -274,7 +325,9 @@ pub(super) fn calibration_card(s: &CompanionState, k: &Kit) -> El {
     let body = match &s.calibrating {
         Calibrating::No => body
             .child(field_label("Read about 20 short sentences aloud. The app compares the speech models with your voice and learns how your names sound. It takes about three minutes, and the recordings are only saved if you choose to."))
-            .child(buttons().child(start("Calibrate my voice"))),
+            .child(buttons().child(start("Calibrate my voice"))
+                .children(s.has_examples.then(|| Button::new("Delete my voice examples").variant(ButtonVariant::GhostMuted)
+                    .on_press(|s: &mut CompanionState| s.forget_examples()).build(k).key("examples-forget")))),
         Calibrating::Failed(error) => body.child(field_label(error)).child(buttons().child(start("Try again"))),
         Calibrating::Reading(step) => body
             .child(field_label(&format!("Read aloud · {} of {}", step.number, step.total)))
@@ -293,15 +346,20 @@ pub(super) fn calibration_card(s: &CompanionState, k: &Kit) -> El {
             let mut body = body;
             for (at, r) in report.rows.iter().enumerate() {
                 let detail = buadive_core::es::tr(&format!("Names {} of {} · Sentences {}% · {} ms", r.names.0, r.names.1, r.sentences, r.ms)).into_owned();
-                body = body.child(row().w_full().gap(12.).items_center()
-                    .child(rune::text(format!("{}%", r.score)).font(inter_style(20., 620.).lh(26.)).color(if at == 0 { switch_on() } else { text_muted() }).w(64.))
-                    .child(col().grow(1.).shrink().min_w(0.)
-                        .child(rune::text(r.model.label()).font(inter_style(14., 510.).lh(19.)).color(text_primary()))
-                        .child(rune::text(detail).font(inter_style(12.5, 420.).lh(17.)).color(text_dim())))
+                body = body.child(row_line(&format!("{}%", r.score), r.model.label(), &detail, if at == 0 { switch_on() } else { text_muted() })
                     .children((r.model == s.speech_model).then(|| field_label("In use"))));
             }
+            if let Some((row, says)) = &report.with_examples {
+                body = body.child(col().w_full().gap(8.).px(14.).py(12.).radius(10.).border(1., switch_on())
+                    .child(row_line(&format!("{}%", row.score), &buadive_core::es::tr("With your voice as an example"),
+                        &buadive_core::es::tr(&format!("Names {} of {} · Sentences {}% · {} ms", row.names.0, row.names.1, row.sentences, row.ms)), switch_on()))
+                    .child(field_label("Keeps these sentences on this Mac only and plays them to the speech model before each new one. Nobody hears them:"))
+                    .child(line(says.iter().map(|s| format!("“{s}”")).collect::<Vec<_>>().join("   "), 13., text_primary()))
+                    .children((!s.has_examples).then(|| buttons().child(Button::new("Use my voice as an example").variant(ButtonVariant::Contrast)
+                        .on_press(|s: &mut CompanionState| s.use_examples()).build(k).key("examples-use")))));
+            }
             if report.cuts > 0 {
-                body = body.child(field_label(&format!("The microphone cut out {} times.", report.cuts)));
+                body = body.child(field_label(&format!("Microphone cuts: {}", report.cuts)));
             }
             if !report.learned.is_empty() {
                 body = body.child(field_label("I learned these names:")).child(line(report.learned.join("   ·   "), 13.5, text_primary()));
@@ -357,6 +415,19 @@ mod tests {
     }
 
     #[test]
+    fn the_examples_are_two_commands_and_a_word_that_failed() {
+        let take = |say: &str, goal, length| Take { phrase: Phrase { say: say.into(), goal }, pcm: vec![0.; length] };
+        let open = |name: &str, length| take(&format!("Abre {name}"), Goal::Open(name.into()), length);
+        let word = |name: &str| take(&format!("Hoy trabajé con {name} en la mañana"), Goal::Word(name.into()), 9);
+        let takes = [open("Finder", 50), open("Chrome", 20), open("Safari", 30), open("YouTube", 10), word("Marcela"), word("YouTube")];
+        let mut texts: Vec<String> = takes.iter().map(|t| format!("{}.", t.phrase.say)).collect();
+        texts[3] = "A ver qué tú.".into();
+        let known = Known { mine: &[], installed: &[], words: &[] };
+        assert_eq!(best_examples(&takes, &texts, &known), [1, 2, 5]);
+        assert!(best_examples(&takes[..1], &texts[..1], &known).is_empty());
+    }
+
+    #[test]
     fn saved_recordings_can_be_opened_and_explain_themselves() {
         use std::io::Read;
         let take = Take { phrase: Phrase { say: "Abre Finder".into(), goal: Goal::Open("Finder".into()) }, pcm: vec![0.5; 16_000] };
@@ -365,7 +436,7 @@ mod tests {
         let row = rate(SpeechModel::Cohere2, std::slice::from_ref(&take), &texts, 120, &known);
         let folder = std::env::temp_dir().join(format!("superdive-save-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let path = Evidence { takes: vec![take], heard: vec![(row, texts)], cuts: 1 }.save(&folder, "MacBook").unwrap();
+        let path = Evidence { takes: vec![take], heard: vec![(row, texts)], cuts: 1, examples: None }.save(&folder, "MacBook").unwrap();
         let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
         let mut text = String::new();
         zip.by_name("resultado.txt").unwrap().read_to_string(&mut text).unwrap();
