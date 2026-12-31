@@ -918,7 +918,7 @@ fn run_continuous_listening(
             let silence_limit = match dictating {
                 true if speech_frames > 500 => 10,
                 true => silence_limit.max(28),
-                false if calibrating => silence_limit.max(25),
+                false if calibrating => silence_limit.max(37),
                 false => silence_limit,
             };
             let now_ms = session_clock.elapsed().as_millis() as u64;
@@ -1178,7 +1178,8 @@ fn run_continuous_listening(
             let sentence_done = wait_for_end && !private && !standby && !playback && quiet_frames >= 13
                 && !confirm_intercept.load(Ordering::Relaxed) && stt.decoded_through_pause()
                 && quiet_frames >= buadive_core::spanish::silence_frames(&last_partial, shortcuts, silence_limit);
-            let vad_done = ended || quiet_frames >= silence_limit || navigation_done || sentence_done;
+            // The detector ends a sentence by its own shorter pause, which is for commands.
+            let vad_done = (ended && !private) || quiet_frames >= silence_limit || navigation_done || sentence_done;
             let max_len = speech_frames >= 900;
             if (finish && acc.len() < 512) || vad_done || max_len {
                 let final_text = stt.finalize().unwrap_or_else(|_| last_partial.clone());

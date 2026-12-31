@@ -22,7 +22,7 @@ pub use capture::{list_input_devices, probe_microphone, VoiceEngine, VoiceUiStat
 pub use corrector::{ContextSpeechCorrector, CorrectionContext, CorrectionOutcome};
 #[cfg(target_os = "macos")]
 pub use echo::{microphone_access, show_microphone_modes};
-pub use compare::transcribe_all;
+pub use compare::{sound, transcribe_all};
 pub use ffi::TranscribeEngine;
 pub use resampler::Resampler16k;
 pub use ring::{AudioRingBuffer, TimestampedFrame};

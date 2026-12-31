@@ -223,7 +223,7 @@ It is a separate app from BUA Dive and does not update itself. It keeps the same
 It adds these to BUA Dive on a Mac:
 
 - **Dictation.** “Modo dictado” types what you say where the cursor is, without the model, until “Fin del dictado”. It understands “nueva línea”, “punto y aparte”, quotes, parentheses and “borra eso”. A new line never sends a message.
-- **Your voice.** “Calibrar mi voz” has you read about 20 short sentences, compares the installed speech models on the same recordings and learns how your names sound. The recordings stay in memory and are never saved. **Mis palabras** lists names and terms to write your way.
+- **Your voice.** “Calibrar mi voz” has you read about 20 short sentences, compares the installed speech models on the same recordings and learns how your names sound. The recordings stay in memory unless you save them. **Mis palabras** lists names and terms to write your way.
 - **Menus.** Saying the full title of a command in the front app's menu bar, such as “Marcar todos como leídos”, chooses it at once. The model can search the menus of any app too.
 - **Whole pages.** The model can read all the text of a page or document, also what is not on the screen, and gets short notes on how to work in Chrome, Word, Excel, CapCut, Claude and ChatGPT while they are in front.
 

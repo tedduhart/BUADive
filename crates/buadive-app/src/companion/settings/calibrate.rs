@@ -35,6 +35,70 @@ pub(crate) struct Report {
     pub missed: Vec<(String, Option<Lesson>)>,
 }
 
+/// Everything behind a report. It stays in memory unless the user saves it.
+pub(crate) struct Evidence {
+    takes: Vec<Take>,
+    heard: Vec<(Row, Vec<String>)>,
+}
+
+fn wav(pcm: &[f32]) -> Vec<u8> {
+    let size = pcm.len() as u32 * 2;
+    let mut out = Vec::with_capacity(44 + size as usize);
+    out.extend(b"RIFF");
+    out.extend((36 + size).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    // PCM, one channel, 16 kHz, 32,000 bytes per second, two bytes per sample.
+    for half in [1u16, 1] { out.extend(half.to_le_bytes()); }
+    for whole in [16_000u32, 32_000] { out.extend(whole.to_le_bytes()); }
+    for half in [2u16, 16] { out.extend(half.to_le_bytes()); }
+    out.extend(b"data");
+    out.extend(size.to_le_bytes());
+    out.extend(pcm.iter().flat_map(|s| ((s.clamp(-1., 1.) * 32_767.) as i16).to_le_bytes()));
+    out
+}
+
+impl Evidence {
+    /// What each model heard in each recording, for people.
+    fn summary(&self, microphone: &str) -> String {
+        let mut out = format!("Microphone: {microphone}\n");
+        for (row, _) in &self.heard {
+            out += &format!("{}% · {} · {} · names {}/{} · sentences {}% · {} ms\n", row.score, row.model.label(),
+                if row.direct { "direct" } else { "filtered" }, row.names.0, row.names.1, row.sentences, row.ms);
+        }
+        for (at, take) in self.takes.iter().enumerate() {
+            out += &format!("\n{:02} {}\n", at + 1, take.phrase.say);
+            for (name, pcm) in [("filtered", &take.filtered), ("direct", &take.direct)] {
+                let Some(pcm) = pcm else { continue };
+                let s = buadive_voice::sound(pcm);
+                out += &format!("   {name}: {:.1} s · voice {:.0} dB · noise {:.0} dB · up to {} Hz\n", pcm.len() as f32 / 16_000., s.voice, s.noise, s.reach);
+            }
+            for (row, texts) in &self.heard {
+                out += &format!("   {} · {}: {}\n", row.model.label(), if row.direct { "direct" } else { "filtered" }, texts.get(at).map_or("", String::as_str));
+            }
+        }
+        out
+    }
+
+    fn save(&self, folder: &std::path::Path, microphone: &str) -> anyhow::Result<std::path::PathBuf> {
+        use std::io::Write;
+        let path = folder.join("SuperDive-mi-voz.zip");
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("resultado.txt", options)?;
+        zip.write_all(self.summary(microphone).as_bytes())?;
+        for (at, take) in self.takes.iter().enumerate() {
+            for (name, pcm) in [("filtro", &take.filtered), ("directo", &take.direct)] {
+                let Some(pcm) = pcm else { continue };
+                zip.start_file(format!("{:02}-{name}.wav", at + 1), options)?;
+                zip.write_all(&wav(pcm))?;
+            }
+        }
+        std::fs::write(&path, zip.finish()?.into_inner())?;
+        Ok(path)
+    }
+}
+
 impl Row {
     fn is_in_use(&self, s: &CompanionState) -> bool {
         self.model == s.speech_model && self.direct == s.cfg_snapshot.voice.raw_microphone
@@ -137,6 +201,16 @@ impl CompanionState {
         if let Some(deps) = &self.deps { deps.voice.reload(self.cfg_snapshot.voice.clone()); }
     }
 
+    fn save_evidence(&mut self) {
+        let Some(evidence) = &self.evidence else { return };
+        let folder = std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join("Downloads"));
+        let microphone = self.cfg_snapshot.voice.input_device.clone().unwrap_or_else(|| format!("default ({})", self.voice_ui.mic_name));
+        self.toast = Some(match folder.ok_or_else(|| anyhow::anyhow!("no home folder")).and_then(|f| evidence.save(&f, &microphone)) {
+            Ok(_) => "Saved in Downloads as SuperDive-mi-voz.zip".into(),
+            Err(error) => format!("Could not save the recordings. {error}"),
+        });
+    }
+
     fn use_calibrated(&mut self, model: SpeechModel, direct: bool) {
         self.cfg_snapshot.voice.raw_microphone = direct;
         if model == self.speech_model {
@@ -173,6 +247,7 @@ impl CompanionState {
         }
         let total = models.len() * sides.len() * takes.len();
         self.calibrating = Calibrating::Comparing(0, total);
+        self.evidence = None;
         let installed: Vec<String> = deps.harness.installed_names();
         std::thread::spawn(move || {
             let known = Known { mine: &voice.shortcuts, installed: &installed, words: &voice.words };
@@ -204,14 +279,16 @@ impl CompanionState {
             let mine = heard::with(known.mine, &file);
             let after = Known { mine: &mine, installed: &installed, words: &words };
             let missed = takes.iter().zip(best_texts)
-                .filter(|(t, text)| t.phrase.goal != Goal::Sentence && calibration::score(&t.phrase, text, after.mine, after.installed, after.words) == 0)
+                .filter(|(t, text)| calibration::score(&t.phrase, text, after.mine, after.installed, after.words) < 100)
                 .map(|(t, text)| {
                     let offer = calibration::lesson(&t.phrase, text, after.mine, after.installed, after.words);
                     (format!("{} → “{text}”", t.phrase.say), offer)
                 }).collect();
             let report = Report { rows: heard_by.iter().map(|(r, _)| r.clone()).collect(), learned, missed };
+            let evidence = Evidence { takes, heard: heard_by };
             handle.update(move |s, _| {
                 s.calibrating = Calibrating::Done(report);
+                s.evidence = Some(evidence);
                 // Only what was learned, in case the list changed in the meantime.
                 for word in words {
                     if let Some(old) = s.cfg_snapshot.voice.words.iter_mut().find(|w| w.text == word.text) { old.heard = word.heard; }
@@ -231,7 +308,7 @@ pub(super) fn calibration_card(s: &CompanionState, k: &Kit) -> El {
         .on_press(|s: &mut CompanionState| s.start_calibration()).build(k).key("calibrate-start");
     let body = match &s.calibrating {
         Calibrating::No => body
-            .child(field_label("Read about 20 short sentences aloud. The app compares the speech models with your voice and learns how your names sound. It takes about three minutes, and the recordings are never saved."))
+            .child(field_label("Read about 20 short sentences aloud. The app compares the speech models with your voice and learns how your names sound. It takes about three minutes, and the recordings are only saved if you choose to."))
             .child(buttons().child(start("Calibrate my voice"))),
         Calibrating::Failed(error) => body.child(field_label(error)).child(buttons().child(start("Try again"))),
         Calibrating::Reading(step) => body
@@ -276,8 +353,10 @@ pub(super) fn calibration_card(s: &CompanionState, k: &Kit) -> El {
                     .on_press(move |s: &mut CompanionState| s.use_calibrated(model, direct)).build(k).key("calibrate-use")))
                 .child(Button::new("Calibrate again").variant(ButtonVariant::Neutral)
                     .on_press(|s: &mut CompanionState| s.start_calibration()).build(k).key("calibrate-start"))
+                .children(s.evidence.is_some().then(|| Button::new("Save my recordings").variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut CompanionState| s.save_evidence()).build(k).key("calibrate-save")))
                 .child(Button::new("Close").variant(ButtonVariant::GhostMuted)
-                    .on_press(|s: &mut CompanionState| s.calibrating = Calibrating::No).build(k).key("calibrate-close")))
+                    .on_press(|s: &mut CompanionState| { s.calibrating = Calibrating::No; s.evidence = None; }).build(k).key("calibrate-close")))
         }
     };
     section_card("Calibrate my voice", body)
@@ -307,5 +386,25 @@ mod tests {
         let row = rate(SpeechModel::Cohere2, false, &takes, &texts, 300, &Known { mine: &mine, installed: &[], words: &words });
         assert_eq!(row.names, (3, 3));
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn saved_recordings_can_be_opened_and_explain_themselves() {
+        use std::io::Read;
+        let take = Take { phrase: Phrase { say: "Abre Finder".into(), goal: Goal::Open("Finder".into()) }, filtered: Some(vec![0.5; 16_000]), direct: None };
+        let known = Known { mine: &[], installed: &[], words: &[] };
+        let texts = vec!["Ahora Finder.".to_string()];
+        let row = rate(SpeechModel::Cohere2, false, std::slice::from_ref(&take), &texts, 120, &known);
+        let folder = std::env::temp_dir().join(format!("superdive-save-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = Evidence { takes: vec![take], heard: vec![(row, texts)] }.save(&folder, "MacBook").unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let mut text = String::new();
+        zip.by_name("resultado.txt").unwrap().read_to_string(&mut text).unwrap();
+        assert!(text.contains("MacBook") && text.contains("01 Abre Finder") && text.contains("Ahora Finder.") && text.contains("1.0 s"), "{text}");
+        let mut sound = Vec::new();
+        zip.by_name("01-filtro.wav").unwrap().read_to_end(&mut sound).unwrap();
+        assert_eq!((sound.len(), &sound[..4], &sound[8..12]), (44 + 32_000, &b"RIFF"[..], &b"WAVE"[..]));
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

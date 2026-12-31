@@ -257,6 +257,7 @@ pub struct CompanionState {
     model_edit: TextEdit,
     hotkey_edit: TextEdit,
     calibrating: settings::calibrate::Calibrating,
+    evidence: Option<settings::calibrate::Evidence>,
     /// The microphone was only turned on to calibrate.
     mic_for_calibration: bool,
     new_words: TextEdit,
@@ -348,6 +349,7 @@ impl CompanionState {
             model_edit: TextEdit::new(&cfg.model),
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
             calibrating: settings::calibrate::Calibrating::No,
+            evidence: None,
             mic_for_calibration: false,
             new_words: TextEdit::new(""),
             learned: Vec::new(),
@@ -505,6 +507,7 @@ impl CompanionState {
             model_edit: TextEdit::new(&cfg.model),
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
             calibrating: settings::calibrate::Calibrating::No,
+            evidence: None,
             mic_for_calibration: false,
             new_words: TextEdit::new(""),
             learned: Vec::new(),
