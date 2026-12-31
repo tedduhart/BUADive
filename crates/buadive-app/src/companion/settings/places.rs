@@ -3,6 +3,16 @@ use super::super::*;
 use buadive_core::{heard, shortcuts::{self, Shortcut}};
 
 impl CompanionState {
+    fn add_words(&mut self) {
+        let text = self.new_words.text.clone();
+        if buadive_core::words::add(&mut self.cfg_snapshot.voice.words, &text) == 0 {
+            self.toast = Some("Write a word that isn't in the list yet.".into());
+            return;
+        }
+        self.new_words = TextEdit::new("");
+        self.save_places();
+    }
+
     pub(super) fn load_learned(&mut self) {
         self.learned = heard::known(&heard::path());
     }
@@ -132,7 +142,29 @@ pub(super) fn place_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
         }
         section_card("What I learned from your voice", list)
     });
-    col().w_full().gap(16.).child(mine).children(learned).child(included)
+    let words = PERSONAL.then(|| {
+        let form = (if stack { col() } else { row().items_center() }).w_full().gap(10.)
+            .child(col().grow(1.).shrink().min_w(0.).child(TextInput::new(&s.new_words).width(None)
+                .placeholder(buadive_core::es::tr("Words separated by commas")).label(buadive_core::es::tr("Words separated by commas"))
+                .on_edit(|s: &mut CompanionState| &mut s.new_words).on_submit(|s: &mut CompanionState, _| s.add_words()).build(k).key("new-words")))
+            .child(Button::new("Add").variant(ButtonVariant::Contrast).on_press(|s: &mut CompanionState| s.add_words()).build(k).key("words-add"));
+        let mut list = row().w_full().flex_wrap().gap(8.);
+        for word in &s.cfg_snapshot.voice.words {
+            let text = word.text.clone();
+            let label = if word.heard.is_empty() { text.clone() } else { format!("{text}  ({})", word.heard.join(", ")) };
+            list = list.child(row().key(format!("word-{text}")).items_center().gap(2.).pl(11.).radius(8.).border(1., border_subtle())
+                .child(rune::text(label).font(inter_style(13.5, 460.).lh(18.)).color(text_primary()))
+                .child(Button::new("✕").help(buadive_core::es::tr("Remove")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small)
+                    .on_press(move |s: &mut CompanionState| {
+                        s.cfg_snapshot.voice.words.retain(|w| w.text != text);
+                        s.save_places();
+                    }).build(k)));
+        }
+        section_card("My words", col().w_full().gap(14.)
+            .child(field_label("Names, brands and terms to write your way, also while you dictate. Then calibrate your voice, so I learn how they sound."))
+            .child(form).child(list))
+    });
+    col().w_full().gap(16.).child(mine).children(words).children(learned).child(included)
 }
 
 #[cfg(test)]

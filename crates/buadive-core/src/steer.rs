@@ -491,6 +491,7 @@ pub struct SteeringHub {
     cancel_notify: Arc<Notify>,
     paused_flag: Arc<AtomicBool>,
     dictation: Arc<crate::dictation::Dictation>,
+    calibration: Arc<crate::calibration::Calibration>,
     #[cfg(target_os = "linux")]
     task_active: Arc<AtomicBool>,
     #[cfg(target_os = "linux")]
@@ -519,6 +520,7 @@ impl SteeringHub {
             cancel_notify: Arc::new(Notify::new()),
             paused_flag: Arc::new(AtomicBool::new(false)),
             dictation: Default::default(),
+            calibration: Default::default(),
             #[cfg(target_os = "linux")]
             task_active: Arc::new(AtomicBool::new(false)),
             #[cfg(target_os = "linux")]
@@ -606,6 +608,11 @@ impl SteeringHub {
         &self.dictation
     }
 
+    /// While it is on, speech is only recorded, to compare speech models.
+    pub fn calibration(&self) -> &crate::calibration::Calibration {
+        &self.calibration
+    }
+
     pub fn cancel_epoch(&self) -> u64 {
         self.cancel_epoch.load(Ordering::SeqCst)
     }
@@ -622,6 +629,7 @@ impl SteeringHub {
 
     pub fn request_cancel(&self) {
         self.dictation.stop();
+        self.calibration.cancel();
         self.cancel_epoch.fetch_add(1, Ordering::SeqCst);
         self.intent_generation.fetch_add(1, Ordering::SeqCst);
         self.cancel_flag.store(true, Ordering::SeqCst);

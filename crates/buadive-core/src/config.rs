@@ -294,6 +294,9 @@ pub struct VoiceConfig {
     /// Apps, sites and folders that open at once when they are named.
     #[serde(default)]
     pub shortcuts: Vec<crate::shortcuts::Shortcut>,
+    /// Names and terms to write the way the user does.
+    #[serde(default)]
+    pub words: Vec<crate::words::Word>,
     /// Show what was heard in the notch and the window. Hiding it does not change what is heard.
     #[serde(default)]
     pub show_transcript: bool,
@@ -399,6 +402,7 @@ impl Default for VoiceConfig {
             cohere_spanish: PERSONAL,
             wait_for_end: PERSONAL,
             shortcuts: Vec::new(),
+            words: Vec::new(),
             show_transcript: false,
             romanian_speech: false,
             vad_model_path,

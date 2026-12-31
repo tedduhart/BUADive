@@ -643,6 +643,17 @@ impl TranscribeEngine {
             && self.fn_full_text.is_some()
     }
 
+    /// What the model hears in a whole recording, decoded once.
+    pub(crate) fn hear(&mut self, recording: &[f32]) -> Result<String> {
+        self.reset();
+        if self.uses_windowed_run() {
+            return self.run_oneshot(recording);
+        }
+        self.begin_stream()?;
+        self.feed(recording)?;
+        self.finalize()
+    }
+
     fn run_oneshot(&mut self, samples_16k: &[f32]) -> Result<String> {
         if samples_16k.len() < 1_600 {
             return Ok(String::new());

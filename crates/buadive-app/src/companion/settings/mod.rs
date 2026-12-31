@@ -1,3 +1,4 @@
+pub(super) mod calibrate;
 pub(super) mod controls;
 pub(super) mod model;
 #[cfg(target_os = "macos")]

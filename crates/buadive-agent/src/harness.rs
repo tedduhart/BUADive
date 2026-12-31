@@ -313,7 +313,7 @@ impl AgentHarness {
     }
 
     /// Names of the apps on this computer, for matching what was heard.
-    fn installed_names(&self) -> Vec<String> {
+    pub fn installed_names(&self) -> Vec<String> {
         self.executor.apps.search(None, 400).into_iter().map(|app| app.name).collect()
     }
 

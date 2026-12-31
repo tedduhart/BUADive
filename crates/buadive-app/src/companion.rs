@@ -256,6 +256,10 @@ pub struct CompanionState {
     custom_test_edit: TextEdit,
     model_edit: TextEdit,
     hotkey_edit: TextEdit,
+    calibrating: settings::calibrate::Calibrating,
+    /// The microphone was only turned on to calibrate.
+    mic_for_calibration: bool,
+    new_words: TextEdit,
     /// Names learned from the user's voice, read when their page opens.
     learned: Vec<buadive_core::heard::Heard>,
     place_name: TextEdit,
@@ -343,6 +347,9 @@ impl CompanionState {
             custom_test_edit: TextEdit::new("Open Calculator and compute 57 * 8"),
             model_edit: TextEdit::new(&cfg.model),
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
+            calibrating: settings::calibrate::Calibrating::No,
+            mic_for_calibration: false,
+            new_words: TextEdit::new(""),
             learned: Vec::new(),
             place_name: TextEdit::new(""),
             place_target: TextEdit::new(""),
@@ -497,6 +504,9 @@ impl CompanionState {
             custom_test_edit: TextEdit::new("Open Calculator and compute 57 * 8"),
             model_edit: TextEdit::new(&cfg.model),
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
+            calibrating: settings::calibrate::Calibrating::No,
+            mic_for_calibration: false,
+            new_words: TextEdit::new(""),
             learned: Vec::new(),
             place_name: TextEdit::new(""),
             place_target: TextEdit::new(""),
@@ -1898,6 +1908,7 @@ pub fn run_rune_companion(deps: Arc<AppDeps>) {
                             if let Some(deps) = &s.deps {
                                 s.voice_ui = capture_state(pulse_voice, deps.voice.is_listening());
                             }
+                            s.check_calibration();
                             if !running && was_running { s.sync_from_live(); }
                         });
                     }
@@ -2032,7 +2043,25 @@ pub fn render_headless_snap(out_path: &str, tab: ActiveTab, screen: &str) -> any
             state.cfg_snapshot.model = "gpt-5.4-mini".into();
             state.model_edit = TextEdit::new("gpt-5.4-mini");
         }
+        "calibrate" => {
+            state.tab = ActiveTab::Models;
+            state.settings_page = 1;
+            state.calibrating = settings::calibrate::Calibrating::Reading(buadive_core::calibration::Step { number: 3, total: 22, say: "Abre Final Cut".into() });
+        }
+        "calibrated" => {
+            use settings::calibrate::{Calibrating, Report, Row};
+            let row = |model, score, names, sentences, ms| Row { model, score, names: (names, 16), sentences, ms };
+            state.tab = ActiveTab::Models;
+            state.settings_page = 1;
+            state.calibrating = Calibrating::Done(Report {
+                rows: vec![row(SpeechModel::Cohere2, 91, 14, 97, 310), row(SpeechModel::ParakeetUltra, 84, 12, 96, 120), row(SpeechModel::Cohere2Nano, 73, 10, 90, 180)],
+                learned: vec!["heiran → HeyGen".into(), "Marshall → Marcela".into()],
+                missed: vec!["Abre Slack → “Veneza.”".into()],
+            });
+        }
         "places" => {
+            buadive_core::words::add(&mut state.cfg_snapshot.voice.words, "HeyGen, Marcela, posgrado");
+            state.cfg_snapshot.voice.words[0].heard.push("Heiran".into());
             state.tab = ActiveTab::Models;
             state.settings_page = settings::model::PLACES_PAGE;
             state.learned = vec![buadive_core::heard::Heard { said: "heian".into(), name: "HeyGen".into(), target: "https://app.heygen.com".into(), times: 2 }];

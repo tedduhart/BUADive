@@ -12,10 +12,12 @@ pub mod french;
 pub mod romanian;
 pub mod russian;
 pub mod heard;
+pub mod calibration;
 pub mod dictation;
 pub mod menus;
 pub mod shortcuts;
 pub mod spanish;
+pub mod words;
 pub mod steer;
 pub mod trace;
 

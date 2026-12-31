@@ -109,7 +109,7 @@ fn destination(target: &str) -> Destination {
 }
 
 /// How a name sounds to a Spanish speaker, so spellings of the same brand meet.
-fn sound(name: &str) -> String {
+pub(crate) fn sound(name: &str) -> String {
     let folded = spanish::fold(name);
     let mut text: String = folded.chars().filter(|c| c.is_alphanumeric()).collect();
     for (from, to) in [
@@ -131,7 +131,7 @@ fn sound(name: &str) -> String {
     out
 }
 
-fn distance(a: &str, b: &str) -> usize {
+pub(crate) fn distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, x) in a.chars().enumerate() {

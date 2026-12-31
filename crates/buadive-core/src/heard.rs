@@ -16,7 +16,7 @@ pub struct Heard {
 }
 
 /// How often the assistant must agree before a name opens without it.
-const SURE: u32 = 2;
+pub const SURE: u32 = 2;
 const LIMIT: usize = 200;
 
 pub fn path() -> PathBuf {
@@ -67,16 +67,20 @@ pub fn remember(path: &Path, lesson: Heard) {
     save(path, &all);
 }
 
+/// The name in a sentence that only asks to open something.
+pub(crate) fn asked_name(raw: &str) -> Option<String> {
+    let asked = spanish::opening(raw).or_else(|| spanish::opening(&spanish::repair_opening(raw)?))?;
+    let fits = !asked.goes_on && !asked.noun && asked.name.split(' ').count() <= 3 && asked.name.chars().count() >= 3;
+    fits.then_some(asked.name)
+}
+
 /// What a finished request teaches: the user asked to open one thing, no known place sounded like it,
 /// and opening one known place was all that the assistant did.
 pub fn lesson(raw: &str, actions: &[(String, Value)], mine: &[Shortcut], installed: &[String]) -> Option<Heard> {
     if shortcuts::spoken(raw, mine, installed).is_some() {
         return None;
     }
-    let asked = spanish::opening(raw).or_else(|| spanish::opening(&spanish::repair_opening(raw)?))?;
-    if asked.goes_on || asked.noun || asked.name.split(' ').count() > 3 || asked.name.chars().count() < 3 {
-        return None;
-    }
+    let said = asked_name(raw)?;
     let mut opened: Vec<&(String, Value)> = actions.iter().filter(|a| a.0 != "wait").collect();
     opened.dedup();
     let [(tool, args)] = opened.as_slice() else { return None };
@@ -89,7 +93,7 @@ pub fn lesson(raw: &str, actions: &[(String, Value)], mine: &[Shortcut], install
         _ => return None,
     };
     let target = match place { Destination::Url(t) | Destination::Path(t) | Destination::App(t) => t };
-    Some(Heard { said: asked.name, name, target, times: 1 })
+    Some(Heard { said, name, target, times: 1 })
 }
 
 #[cfg(test)]

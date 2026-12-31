@@ -474,6 +474,7 @@ fn run_with_config(
                     cfg.contextual_correction,
                     cfg.wait_for_end,
                     &cfg.shortcuts,
+                    &cfg.words,
                     corrector,
                     &speaker_verifier,
                     speech_guard,
@@ -764,6 +765,7 @@ fn run_continuous_listening(
     contextual_correction: bool,
     wait_for_end: bool,
     shortcuts: &[buadive_core::shortcuts::Shortcut],
+    words: &[buadive_core::words::Word],
     corrector: &ContextSpeechCorrector,
     speaker_verifier: &SpeakerVerifier,
     speech_guard: &SpeechFeedbackGuard,
@@ -774,6 +776,7 @@ fn run_continuous_listening(
     // Ephemeral timestamped ring buffer (~1.5s) replays only unconsumed frames across barge-in boundaries
     let mut ring = AudioRingBuffer::new(48);
     let mut utterance_pcm: Vec<f32> = Vec::with_capacity(16_000);
+    let mut recording: Vec<f32> = Vec::new();
     let session_clock = Instant::now();
     let session = crate::steerer::next_session();
     let mut utterance = session;
@@ -877,10 +880,14 @@ fn run_continuous_listening(
             session_samples_16k = session_samples_16k.saturating_add(512);
             let (voiced, rms, _prob, ended) = vad.process(&frame);
             let dictating = hub.dictation().is_on();
+            let calibrating = hub.calibration().is_on();
+            // What is read aloud is never a request.
+            let private = dictating || calibrating;
             // People pause to think while they dictate. A very long sentence ends at the first short one.
             let silence_limit = match dictating {
                 true if speech_frames > 500 => 10,
                 true => silence_limit.max(28),
+                false if calibrating => silence_limit.max(25),
                 false => silence_limit,
             };
             let now_ms = session_clock.elapsed().as_millis() as u64;
@@ -922,6 +929,8 @@ fn run_continuous_listening(
                     // Replay ONLY unconsumed ring frames (up to 14 frames / ~448ms) so opening
                     // interruption syllables ("no, Ahmed") are never clipped or double-fed!
                     let lead = ring.take_unconsumed_pcm(14);
+                    recording.clear();
+                    if calibrating { recording.extend_from_slice(&lead); }
                     if !lead.is_empty() {
                         if utterance_pcm.len() < 48_000 {
                             utterance_pcm.extend_from_slice(&lead);
@@ -944,6 +953,8 @@ fn run_continuous_listening(
                 quiet_frames += 1;
             }
             ring.mark_consumed(frame_seq);
+            // Twenty seconds are plenty for one sentence.
+            if calibrating && recording.len() < 320_000 { recording.extend_from_slice(&frame); }
             if voiced && utterance_pcm.len() < 48_000 {
                 utterance_pcm.extend_from_slice(&frame);
             }
@@ -971,9 +982,9 @@ fn run_continuous_listening(
                     { ui.write().partial_transcript = last_partial.clone(); }
 
                     let confirming = confirm_intercept.load(Ordering::Relaxed);
-                    let stop = !confirming && !dictating && is_immediate_stop(&last_partial);
+                    let stop = !confirming && !private && is_immediate_stop(&last_partial);
                     // "Stop" and spoken answers still act at once. The final transcript starts the task.
-                    let blocked = confirming || stop || wait_for_end || dictating || speech_guard.is_likely_self_echo(&last_partial, false)
+                    let blocked = confirming || stop || wait_for_end || private || speech_guard.is_likely_self_echo(&last_partial, false)
                         || speech_epoch != hub.cancel_epoch();
                     #[cfg(target_os = "linux")]
                     let steering = partials.on_partial(ui, steerer, &previous, trimmed, PartialFrame {
@@ -1133,7 +1144,7 @@ fn run_continuous_listening(
             #[cfg(not(target_os = "linux"))]
             let navigation_done = false;
             // With whole sentences only, a request that is clearly complete needn't sit out the full pause.
-            let sentence_done = wait_for_end && !dictating && !standby && !playback && quiet_frames >= 13
+            let sentence_done = wait_for_end && !private && !standby && !playback && quiet_frames >= 13
                 && !confirm_intercept.load(Ordering::Relaxed) && stt.decoded_through_pause()
                 && quiet_frames >= buadive_core::spanish::silence_frames(&last_partial, shortcuts, silence_limit);
             let vad_done = ended || quiet_frames >= silence_limit || navigation_done || sentence_done;
@@ -1190,6 +1201,7 @@ fn run_continuous_listening(
                 #[cfg(not(target_os = "linux"))]
                 let in_audience = |_: &str| true;
 
+                if !calibrating { chosen_raw = buadive_core::words::fix(&chosen_raw, words); }
                 if confirm_intercept.load(Ordering::Relaxed) {
                     if !chosen_raw.is_empty() {
                         *confirm_transcript.write() = chosen_raw.clone();
@@ -1199,6 +1211,9 @@ fn run_continuous_listening(
                     } else {
                         ui.write().partial_transcript.clear();
                     }
+                } else if calibrating {
+                    hub.calibration().hear(&chosen_raw, std::mem::take(&mut recording));
+                    ui.write().partial_transcript.clear();
                 } else if chosen_raw.chars().any(char::is_alphanumeric) && speech_epoch == hub.cancel_epoch()
                     && let outcome = hub.dictation().hear(&chosen_raw) && outcome != Outcome::PassOn
                 {
