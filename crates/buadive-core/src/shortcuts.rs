@@ -332,7 +332,7 @@ pub fn spoken(raw: &str, mine: &[Shortcut], installed: &[String]) -> Option<Spok
         if let Some(hit) = find_in(&o.name, mine, installed) {
             // "Abre la firma" is about a signature. A brand after "la" has to match exactly.
             let exact = std::iter::once(hit.0.as_str()).chain(short(&hit.0)).any(|n| sound(n) == sound(&o.name));
-            let expected = !o.noun || exact || ORDINARY.contains(&hit.0.as_str()) 
+            let expected = !o.noun || exact || ORDINARY.contains(&hit.0.as_str())
                 || (mine.iter().any(|m| m.name == hit.0) && !COMMON.iter().any(|c| c.0.eq_ignore_ascii_case(&hit.0)));
             return expected.then(|| found(o, hit));
         }

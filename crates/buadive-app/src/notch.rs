@@ -430,9 +430,11 @@ fn is_effective_compact(st: &NotchWindowState, running: bool, listening: bool, o
 /// The agent's status as the notch shows it. A reply written on the screen doesn't hold the notch open.
 fn live_status(st: &NotchWindowState) -> LiveStatus {
     let mut live = st.shared.harness.status();
-    if st.shared.config.read().shows_answers_on_screen() {
+    let config = st.shared.config.read();
+    if config.shows_answers_on_screen() || (config.reply_when_asked && live.output_quiet) {
         live.output_updated_at = None;
     }
+    drop(config);
     live
 }
 

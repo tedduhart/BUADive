@@ -2583,6 +2583,9 @@ impl AgentHarness {
             }
             if crate::local::location_query(&input.text).is_some() {
                 turn_prompt.push_str("[LOCATE] Point out the requested file, control or text with annotate_screen. Use a visible UIA id, or inspect a screenshot and box the exact region if needed. Do not open or activate the target unless asked. If ambiguous, ask which one. Never claim to have highlighted an unseen target.\n");
+                if buadive_core::edition::PERSONAL {
+                    turn_prompt.push_str("Draw it with \"type\":\"circle\",\"arrow\":true and a short label. If the question is not about something on this computer, just answer it.\n");
+                }
             }
             if !pending.is_empty() {
                 turn_prompt.push_str("[TASK STACK] Work only on the active goal. Earlier tasks are paused. Return done for this goal only and the runtime will resume them.\n");
@@ -3136,7 +3139,7 @@ impl AgentHarness {
                     crate::prompt::PAINT_PLAN.to_string()
                 } else {
                     let base = model_profile.build_system_prompt(crate::prompt::core_system_prompt());
-                    if cfg.shows_answers_on_screen() { base + crate::prompt::ON_SCREEN_ANSWERS } else { base }
+                    with_reply_rules(base, &cfg)
                 },
                 prompt: turn_prompt,
                 images: std::mem::take(&mut pending_images),
@@ -3168,7 +3171,7 @@ impl AgentHarness {
             let stream_attempt_id = attempt_id;
             status_arc.write().draft_text.clear();
             // Only stream answers that will not be held back for more speech or a game still in play.
-            let stream_answer = !spoken && cfg.shows_answers_on_screen() && input.is_final && !continuous_mode
+            let stream_answer = !spoken && cfg.shows_answers_on_screen() && (!cfg.reply_when_asked || expects_words(&input)) && input.is_final && !continuous_mode
                 && !last_snap.as_ref().is_some_and(|s| should_reject_premature_chess_done(s, &input.text));
             let (stream_act_tx, mut stream_act_rx) = mpsc::unbounded_channel::<buadive_providers::StreamedAction>();
             // CLI providers stream `{"steps":[...]}` directly; BYOK providers support both
@@ -5744,7 +5747,8 @@ impl AgentHarness {
                 st.publish_reply(&final_summary);
             }
             let stopped = matches!(final_summary.as_str(), "Cancelled by user." | "Stopped by user.");
-            st.output_quiet = stopped || (final_success && final_quiet && !mentions_problem(&final_summary));
+            let confirms = final_quiet || (cfg.reply_when_asked && !expects_words(&input));
+            st.output_quiet = stopped || (final_success && confirms && !mentions_problem(&final_summary));
             st.status_text = if silent {
                 String::new()
             } else if final_success {
@@ -7222,11 +7226,17 @@ fn missing_draw_tool(summary: &str) -> bool {
 }
 
 /// Whether a confirmation also says that something went wrong, so it must be shown.
+/// "¿Qué es esto?" over something on screen, or any other question.
+fn expects_words(input: &buadive_core::SteerEvent) -> bool {
+    input.pointer.is_some() || buadive_core::spanish::wants_an_answer(&input.text)
+}
+
 fn mentions_problem(summary: &str) -> bool {
-    let low = summary.to_ascii_lowercase().replace('’', "'");
+    let low = buadive_core::spanish::fold(summary).replace('’', "'");
     low.split(|c: char| !c.is_alphanumeric() && c != '\'').any(|word| {
         ["n't", "fail", "error", "permission"].iter().any(|part| word.contains(part))
-            || ["not", "no", "cannot", "unable", "missing", "instead", "but", "however", "unconfirmed"].contains(&word)
+            || ["not", "no", "cannot", "unable", "missing", "instead", "but", "however", "unconfirmed",
+                "pero", "falta", "faltan", "fallo", "imposible", "permiso", "permisos", "problema", "tampoco", "ningun", "ninguna"].contains(&word)
     })
 }
 
@@ -7238,11 +7248,17 @@ pub fn standby_system_prompt(cfg: &AppConfig) -> String {
 fn build_turn_system_prompt(cfg: &AppConfig, model: &str, effort: buadive_core::ReasoningEffort) -> String {
     let base = crate::model_profile::ModelPromptProfile::for_model(&cfg.provider, model, effort)
         .build_system_prompt(crate::prompt::core_system_prompt());
-    if cfg.shows_answers_on_screen() {
-        base + crate::prompt::ON_SCREEN_ANSWERS
-    } else {
-        base
+    with_reply_rules(base, cfg)
+}
+
+fn with_reply_rules(mut prompt: String, cfg: &AppConfig) -> String {
+    if cfg.shows_answers_on_screen() || cfg.reply_when_asked {
+        prompt.push_str(crate::prompt::ON_SCREEN_ANSWERS);
     }
+    if buadive_core::edition::PERSONAL {
+        prompt.push_str(crate::prompt::POINTING);
+    }
+    prompt
 }
 
 #[cfg(target_os = "linux")]
@@ -7272,6 +7288,19 @@ fn is_clarification_or_incomplete(summary: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_question_or_a_problem_gets_a_written_reply() {
+        let says = |text: &str| super::expects_words(&buadive_core::SteerEvent::voice_final(text, 3));
+        assert!(!says("Abre Chrome") && !says("Marca los correos como leídos") && says("¿Qué dice este correo?"));
+        let mut pointed = buadive_core::SteerEvent::voice_final("Esto", 1);
+        pointed.pointer = Some((10, 10, 1));
+        assert!(super::expects_words(&pointed));
+        for text in ["No pude abrir Canva", "Falló la conexión", "Abrí el correo, pero falta el archivo", "Necesito el permiso de Accesibilidad"] {
+            assert!(super::mentions_problem(text), "{text}");
+        }
+        assert!(!super::mentions_problem("Marqué 12 correos como leídos"));
+    }
+
     #[test]
     fn readiness_and_status_are_distinct() {
         assert!(super::ready_reply(r#"{"done":"READY"}"#));

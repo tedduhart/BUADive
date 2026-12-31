@@ -81,6 +81,18 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 },
                 k,
             ))
+            .children(buadive_core::edition::PERSONAL.then(|| toggle_row(
+                "Reply only when asked",
+                "Write a reply only when you ask something or when something goes wrong. Every reply is kept in Activity.",
+                s.cfg_snapshot.reply_when_asked,
+                "sw-reply-when-asked",
+                |s: &mut CompanionState| {
+                    s.cfg_snapshot.reply_when_asked = !s.cfg_snapshot.reply_when_asked;
+                    s.commit_config(true);
+                    crate::notch::wake();
+                },
+                k,
+            )))
             .children(cfg!(unix).then(|| toggle_row(
                 "Answers on screen",
                 "Show replies on the display with your pointer instead of in the notch. Replies follow the pointer between displays. Skip confirmations of visible actions. Esc hides the reply.",

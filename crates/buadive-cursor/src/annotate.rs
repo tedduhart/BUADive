@@ -147,19 +147,23 @@ pub fn clear_screen_annotations() -> Result<()> {
 pub fn annotation_frame(
     items: &[AnnotationItem], strokes: &[Ink], now: Instant,
 ) -> Option<(i32, i32, Pixmap)> {
+    frame_scaled(items, strokes, now, 1.)
+}
+
+fn frame_scaled(items: &[AnnotationItem], strokes: &[Ink], now: Instant, scale: f32) -> Option<(i32, i32, Pixmap)> {
     if let Some(i) = strokes.iter().position(|s| now < s.end()) {
         let ink = &strokes[i];
         let index = items.len().checked_sub(strokes.len())? + i;
         let (previous, rest) = items.split_at(index);
         let last = rest.first()?;
         if ink.progress(now) <= 0. {
-            return render_annotations(previous, inter(true));
+            return render_scaled(previous, inter(true), scale);
         }
         let mut visible = previous.to_vec();
         visible.push(ink.partial(last, now));
-        return render_annotations(&visible, inter(true));
+        return render_scaled(&visible, inter(true), scale);
     }
-    render_annotations(items, inter(true))
+    render_scaled(items, inter(true), scale)
 }
 
 fn run_annotate_loop(rx: mpsc::Receiver<AnnotateCmd>) -> Result<()> {
@@ -169,6 +173,7 @@ fn run_annotate_loop(rx: mpsc::Receiver<AnnotateCmd>) -> Result<()> {
     let mut ink = Vec::new();
     let mut visible = false;
     let mut cached = None;
+    let mut scale = 1.;
     loop {
         pump_messages();
         let fading = expires.is_some_and(|end| end.saturating_duration_since(Instant::now()) <= Duration::from_millis(175));
@@ -199,10 +204,16 @@ fn run_annotate_loop(rx: mpsc::Receiver<AnnotateCmd>) -> Result<()> {
             ink.clear();
             cached = None;
         } else if dirty {
-            cached = annotation_frame(&items, &ink, now);
+            // A Mac's screen has two pixels per point. A large surface isn't worth four times the memory.
+            let small = compute_bounds(&items).is_some_and(|(_, _, w, h)| w * h <= 1_200_000);
+            scale = if cfg!(target_os = "macos") && small { 2. } else { 1. };
+            cached = frame_scaled(&items, &ink, now, scale);
             if ink.last().is_some_and(|stroke| now >= stroke.end()) { ink.clear(); }
         }
         if let Some((x,y,frame)) = cached.as_ref() {
+            #[cfg(target_os = "macos")]
+            if dirty || alpha < 1. { panel.present_scaled(*x, *y, frame, scale, alpha); }
+            #[cfg(not(target_os = "macos"))]
             if dirty || alpha < 1. { panel.present(*x, *y, frame, alpha); }
             if !visible {
                 panel.raise();
@@ -218,6 +229,51 @@ fn run_annotate_loop(rx: mpsc::Receiver<AnnotateCmd>) -> Result<()> {
 }
 
 const CALLOUT_PADDING: i32 = 12;
+/// Lines have to be found at a glance when they answer a question.
+const OUTLINE: f32 = if buadive_core::edition::PERSONAL { 3.2 } else { 2.0 };
+
+/// Marks something with a ring, or a box when it is large, and an arrow with the label. The arrow
+/// comes from the side that has room for both.
+pub fn pointing(x: i32, y: i32, width: i32, height: i32, label: Option<String>, color: Option<String>) -> Vec<AnnotationItem> {
+    let (cx, cy) = (x + width / 2, y + height / 2);
+    let screen = monitor_at(cx, cy);
+    pointing_on(screen, x, y, width, height, label, color)
+}
+
+/// The same on a screen with these edges.
+pub fn pointing_on(screen: Option<(i32, i32, i32, i32)>, x: i32, y: i32, width: i32, height: i32, label: Option<String>, color: Option<String>) -> Vec<AnnotationItem> {
+    let color = color.or_else(|| Some("#FF5A36".into()));
+    let (cx, cy) = (x + width / 2, y + height / 2);
+    let (left, top, right, bottom) = screen.unwrap_or((i32::MIN / 2, i32::MIN / 2, i32::MAX / 2, i32::MAX / 2));
+    let (rx, ry) = ((width * 5 / 8).max(width / 2 + 6), (height * 5 / 8).max(height / 2 + 6));
+    // A ring needs more room at the sides than a box does.
+    let ring = width <= 240 && height <= 90 && cx - rx >= left + 2 && cx + rx <= right - 2;
+    let (rx, ry) = if ring { (rx, ry) } else { (width / 2 + 5, height / 2 + 5) };
+    let mark = if ring {
+        AnnotationItem::Circle { cx, cy, rx, ry: Some(ry), color: color.clone(), label: None }
+    } else {
+        AnnotationItem::Box { x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2, color: color.clone(), label: None, fill_alpha: None }
+    };
+    let text = label.as_deref().unwrap_or("");
+    let room = measure_text(text, 14., inter(true)).ceil().min(340.) as i32 + 2 * CALLOUT_PADDING + 16;
+    // Down and out, or up when the bottom of the screen is near.
+    let drop = if cy + 44 + 20 < bottom { 40 } else { -40 };
+    let from_right = (cx + rx + 6, cy, cx + rx + 72, cy + drop);
+    let from_left = (cx - rx - 6, cy, cx - rx - 72, cy + drop);
+    let fits_right = from_right.2 + room < right;
+    let fits_left = from_left.2 - room > left;
+    let near_left = cx < left / 2 + right / 2;
+    let (to_x, to_y, from_x, from_y) = match (fits_right, fits_left) {
+        (true, false) => from_right,
+        (false, true) => from_left,
+        (true, true) => if near_left { from_right } else { from_left },
+        // Something as wide as the screen gets the arrow from below or from above.
+        _ if cy + ry + 90 < bottom => (cx, cy + ry + 6, cx + 34, cy + ry + 70),
+        _ if cy - ry - 90 > top => (cx, cy - ry - 6, cx + 34, cy - ry - 70),
+        _ => (cx, cy, cx + 60, cy + drop),
+    };
+    vec![mark, AnnotationItem::Arrow { from_x, from_y, to_x, to_y, color, label }]
+}
 
 // Lay out callouts once in screen coordinates, before allocating the transparent surface.
 struct Callout {
@@ -339,9 +395,15 @@ fn bounds(items: &[AnnotationItem], labels: &[Callout]) -> Option<(i32, i32, i32
 }
 
 fn render_annotations(items: &[AnnotationItem], font: Option<&Font>) -> Option<(i32, i32, Pixmap)> {
+    render_scaled(items, font, 1.)
+}
+
+/// `scale` is how many pixels cover one point of the screen.
+fn render_scaled(items: &[AnnotationItem], font: Option<&Font>, scale: f32) -> Option<(i32, i32, Pixmap)> {
     let labels = layout_labels(items, font);
     let (ox, oy, w, h) = bounds(items, &labels)?;
-    let mut pixmap = Pixmap::new(w as u32, h as u32)?;
+    let mut pixmap = Pixmap::new((w as f32 * scale) as u32, (h as f32 * scale) as u32)?;
+    let at = Transform::from_scale(scale, scale);
 
     for item in items {
         match item {
@@ -370,7 +432,7 @@ fn render_annotations(items: &[AnnotationItem], font: Option<&Font>) -> Option<(
                         fill_alpha.unwrap_or(18),
                     ));
                     fill.anti_alias = true;
-                    pixmap.fill_path(&path, &fill, FillRule::Winding, Transform::identity(), None);
+                    pixmap.fill_path(&path, &fill, FillRule::Winding, at, None);
 
                     let mut border = Paint::default();
                     border.set_color(Color::from_rgba8(rgb.0, rgb.1, rgb.2, 245));
@@ -378,8 +440,8 @@ fn render_annotations(items: &[AnnotationItem], font: Option<&Font>) -> Option<(
                     pixmap.stroke_path(
                         &path,
                         &border,
-                        &Stroke { width: 2.0, ..Stroke::default() },
-                        Transform::identity(),
+                        &Stroke { width: OUTLINE, ..Stroke::default() },
+                        at,
                         None,
                     );
                 }
@@ -404,7 +466,7 @@ fn render_annotations(items: &[AnnotationItem], font: Option<&Font>) -> Option<(
                     let mut fill = Paint::default();
                     fill.set_color(Color::from_rgba8(rgb.0, rgb.1, rgb.2, 17));
                     fill.anti_alias = true;
-                    pixmap.fill_path(&path, &fill, FillRule::Winding, Transform::identity(), None);
+                    pixmap.fill_path(&path, &fill, FillRule::Winding, at, None);
 
                     let mut border = Paint::default();
                     border.set_color(Color::from_rgba8(rgb.0, rgb.1, rgb.2, 245));
@@ -412,8 +474,8 @@ fn render_annotations(items: &[AnnotationItem], font: Option<&Font>) -> Option<(
                     pixmap.stroke_path(
                         &path,
                         &border,
-                        &Stroke { width: 2.0, ..Stroke::default() },
-                        Transform::identity(),
+                        &Stroke { width: OUTLINE, ..Stroke::default() },
+                        at,
                         None,
                     );
                 }
@@ -454,11 +516,11 @@ fn render_annotations(items: &[AnnotationItem], font: Option<&Font>) -> Option<(
                         &shaft,
                         &line_p,
                         &Stroke {
-                            width: 2.6,
+                            width: OUTLINE + 0.6,
                             line_cap: LineCap::Round,
                             ..Stroke::default()
                         },
-                        Transform::identity(),
+                        at,
                         None,
                     );
                 }
@@ -477,7 +539,7 @@ fn render_annotations(items: &[AnnotationItem], font: Option<&Font>) -> Option<(
                     let mut hp = Paint::default();
                     hp.set_color(Color::from_rgba8(rgb.0, rgb.1, rgb.2, 255));
                     hp.anti_alias = true;
-                    pixmap.fill_path(&head, &hp, FillRule::Winding, Transform::identity(), None);
+                    pixmap.fill_path(&head, &hp, FillRule::Winding, at, None);
                 }
 
             }
@@ -510,7 +572,7 @@ fn render_annotations(items: &[AnnotationItem], font: Option<&Font>) -> Option<(
                             line_join: LineJoin::Round,
                             ..Stroke::default()
                         },
-                        Transform::identity(),
+                        at,
                         None,
                     );
                 }
@@ -527,15 +589,16 @@ fn render_annotations(items: &[AnnotationItem], font: Option<&Font>) -> Option<(
         for (spread, dy, alpha) in [(4., 2., 12), (2., 1., 21), (1., 1., 32)] {
             let path = rounded_rect(x - spread, y + dy - spread, w + spread * 2., 30. + spread * 2., 8. + spread)?;
             paint.set_color(Color::from_rgba8(0, 0, 0, alpha));
-            pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+            pixmap.fill_path(&path, &paint, FillRule::Winding, at, None);
         }
         let path = rounded_rect(x, y, w, 30., 8.)?;
         paint.set_color(Color::from_rgba8(16, 16, 19, 255));
-        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(&path, &paint, FillRule::Winding, at, None);
         paint.set_color(Color::from_rgba8(255, 255, 255, 65));
-        pixmap.stroke_path(&path, &paint, &Stroke { width: 1., ..Stroke::default() }, Transform::identity(), None);
+        pixmap.stroke_path(&path, &paint, &Stroke { width: 1., ..Stroke::default() }, at, None);
         if let Some(f) = font {
-            draw_text_premul(&mut pixmap, f, &label.text, 14., x as i32 + CALLOUT_PADDING, y as i32 + 20, (250,250,251));
+            let px = |points: i32| (points as f32 * scale).round() as i32;
+            draw_text_premul(&mut pixmap, f, &label.text, 14. * scale, px(x as i32 + CALLOUT_PADDING), px(y as i32 + 20), (250,250,251));
         }
     }
     Some((ox, oy, pixmap))
@@ -628,6 +691,27 @@ mod tests {
             render_annotations(&[item], font).unwrap().2
         };
         assert_eq!(render("blue").data(), render("green").data());
+    }
+
+    #[test]
+    fn an_arrow_comes_from_the_side_with_room() {
+        let screen = Some((0, 0, 1440, 900));
+        let tail = |x, y, w, h| match &pointing_on(screen, x, y, w, h, Some("Aquí está".into()), None)[..] {
+            [_, AnnotationItem::Arrow { from_x, from_y, .. }] => (*from_x, *from_y),
+            other => panic!("{other:?}"),
+        };
+        assert!(matches!(pointing_on(screen, 8, 40, 180, 30, None, None)[0], AnnotationItem::Box { .. }), "a ring would leave the screen");
+        assert!(matches!(pointing_on(screen, 1400, 10, 28, 28, None, None)[0], AnnotationItem::Circle { .. }));
+        // A button in the top left corner, one in the top right, one at the bottom and a wide bar.
+        assert!(tail(8, 40, 180, 30).0 > 188);
+        assert!(tail(1400, 10, 28, 28).0 < 1400);
+        assert!(tail(700, 860, 30, 30).1 < 860);
+        let wide = tail(0, 100, 1440, 40);
+        assert!(wide.0 > 0 && wide.0 < 1440 && wide.1 > 140);
+        for (x, y, w, h) in [(8, 40, 180, 30), (1400, 10, 28, 28), (700, 860, 30, 30), (0, 100, 1440, 40), (0, 0, 1440, 900)] {
+            let (fx, fy) = tail(x, y, w, h);
+            assert!((0..1440).contains(&fx) && (0..900).contains(&fy), "{x},{y}: {fx},{fy}");
+        }
     }
 
     #[test]

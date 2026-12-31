@@ -4093,6 +4093,29 @@ fn parse_single_annotation(
     default_label: Option<&str>,
     shot_tr: Option<ShotTransform>,
 ) -> Option<Vec<AnnotationItem>> {
+    let items = parse_shape(obj, last_snap, default_color, default_label, shot_tr)?;
+    if obj.get("arrow").and_then(|v| v.as_bool()) != Some(true) {
+        return Some(items);
+    }
+    // The arrow carries the label, and is placed where the screen has room.
+    Some(match &items[..] {
+        [AnnotationItem::Box { x, y, width, height, color, label, .. }] =>
+            buadive_cursor::annotate::pointing(*x, *y, *width, *height, label.clone(), color.clone()),
+        [AnnotationItem::Circle { cx, cy, rx, ry, color, label }] => {
+            let ry = ry.unwrap_or(*rx);
+            buadive_cursor::annotate::pointing(cx - rx, cy - ry, rx * 2, ry * 2, label.clone(), color.clone())
+        }
+        _ => items,
+    })
+}
+
+fn parse_shape(
+    obj: &Value,
+    last_snap: Option<&UiSnapshot>,
+    default_color: Option<&str>,
+    default_label: Option<&str>,
+    shot_tr: Option<ShotTransform>,
+) -> Option<Vec<AnnotationItem>> {
     let color = obj
         .get("color")
         .and_then(|v| v.as_str())
@@ -4143,16 +4166,6 @@ fn parse_single_annotation(
                     color: color.clone(),
                     label: lbl,
                     fill_alpha: None,
-                });
-            }
-            if obj.get("arrow").and_then(|v| v.as_bool()).unwrap_or(false) {
-                out.push(AnnotationItem::Arrow {
-                    from_x: x - 68,
-                    from_y: y - 34,
-                    to_x: x - 4,
-                    to_y: y + h / 2,
-                    color,
-                    label: None,
                 });
             }
             return Some(out);

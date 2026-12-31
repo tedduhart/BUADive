@@ -330,6 +330,106 @@ fn words(folded: &str) -> Vec<&str> {
     folded.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect()
 }
 
+/// Folded words with single spaces, to compare a name on screen with what was said.
+pub fn plain(s: &str) -> String {
+    words(&fold(s)).join(" ")
+}
+
+/// Something the user wants to see pointed out, and the app or site they said it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sought {
+    pub what: String,
+    pub place: Option<String>,
+}
+
+const WHERE: &[&str] = &[
+    "donde esta", "donde estan", "donde queda", "donde quedan", "donde quedo", "donde aparece", "donde aparecen", "donde sale", "donde salen",
+    "donde dice", "donde encuentro", "donde puedo encontrar", "donde puedo ver", "donde puedo", "donde veo", "donde hay", "donde se",
+    "donde hago clic para", "donde hago click para", "donde aprieto para", "donde pincho para", "donde presiono para", "donde tengo que apretar para",
+    "donde",
+];
+const ARTICLES: &[&str] = &["el", "la", "los", "las", "un", "una", "mi", "mis", "al"];
+/// Verbs that only bring something up, so its name is enough: "para abrir una nueva conversación".
+const BRINGS_UP: &[&str] = &["abrir", "abro", "abre", "crear", "creo", "hacer", "hago", "iniciar", "inicio", "empezar", "empiezo", "ver", "veo", "ir a"];
+
+/// "¿Cuál es el botón para abrir una nueva conversación en Claude?" -> "nueva conversacion", Claude.
+pub fn location(raw: &str) -> Option<Sought> {
+    let strip = |text: &str, options: &[&str]| options.iter().filter_map(|o| after(text, o)).filter(|r| !r.is_empty())
+        .min_by_key(|r| r.len()).map(str::to_owned);
+    let mut text = request(raw);
+    let points = strip(&text, &["senala", "senalame", "senalar", "resalta", "resaltame", "apunta", "indica", "indicame", "encierra"]);
+    let shows = strip(&text, &["muestra", "dime", "sabes", "ve"]);
+    let pointing = points.is_some();
+    let showing = shows.is_some();
+    if let Some(rest) = points.or(shows) { text = rest; }
+    let mut what = match strip(&text, WHERE) {
+        Some(rest) => rest,
+        None => {
+            let asked = strip(&text, &["cual es", "cual era", "cual seria"]);
+            let which = asked.is_none().then(|| strip(&text, &["que", "con que", "en que"])).flatten();
+            let strict = asked.is_none();
+            if !(pointing || showing || asked.is_some() || which.is_some()) { return None; }
+            let rest = asked.or(which).unwrap_or(text);
+            let named = strip(&rest, ARTICLES).unwrap_or(rest);
+            // "Muéstrame la pestaña de Gmail" asks to go there, and "¿qué opción me conviene?" for advice.
+            let control = strip(&named, &["boton", "icono"]).is_some() || matches!(named.as_str(), "boton" | "icono")
+                || (!strict && ["opcion", "menu", "enlace", "link", "pestana", "campo", "casilla"].iter()
+                    .any(|c| after(&named, c).is_some_and(|r| ["de", "del", "para", "que"].iter().any(|w| after(r, w).is_some()))));
+            if !pointing && !control { return None; }
+            named
+        }
+    };
+    for end in [" en la pantalla", " en pantalla", " en esta pagina", " en esta ventana", " en esta app", " en esta aplicacion", " aqui"] {
+        if let Some(rest) = what.strip_suffix(end) { what = rest.to_owned(); }
+    }
+    let mut place = None;
+    if let Some((head, tail)) = what.rsplit_once(" en ") {
+        let tail = strip(tail, ARTICLES).unwrap_or_else(|| tail.to_owned());
+        if let Some((name, _)) = crate::shortcuts::find(&tail, &[]) {
+            place = Some(name);
+            what = head.to_owned();
+        }
+    }
+    loop {
+        let before = what.len();
+        if let Some(rest) = strip(&what, ARTICLES) { what = rest; }
+        for control in ["boton", "icono", "opcion", "menu", "enlace", "link", "pestana", "campo", "casilla", "archivo", "documento", "carpeta", "palabra"] {
+            let Some(rest) = after(&what, control) else { continue };
+            if let Some(rest) = strip(rest, &["que dice", "que sirve para", "que es para", "es para", "sirve para", "para", "del", "de", "llamado", "llamada", "que"]) {
+                what = rest;
+                break;
+            }
+            if matches!(control, "archivo" | "documento" | "carpeta" | "palabra") && !rest.is_empty() {
+                what = rest.to_owned();
+                break;
+            }
+        }
+        if let Some(rest) = strip(&what, BRINGS_UP) { what = rest; }
+        if what.len() == before { break; }
+    }
+    (!what.is_empty()).then_some(Sought { what, place })
+}
+
+/// Whether the user expects words back. A doubtful sentence counts, because the model can still say
+/// that its reply only confirms something.
+pub fn wants_an_answer(raw: &str) -> bool {
+    const ASKS: &[&str] = &[
+        "que", "cual", "cuales", "quien", "quienes", "como", "cuando", "donde", "cuanto", "cuanta", "cuantos", "cuantas", "por que", "para que",
+        "de que", "de quien", "en que", "a que", "con que", "hay", "es", "son", "esta", "estan", "tengo", "tiene", "tienes", "sabes", "crees", "existe",
+        "lee", "leer", "resume", "resumir", "traduce", "traducir", "describe", "calcula", "compara", "analiza", "averigua", "revisa", "define",
+        "recomienda", "sugiere", "responde", "contesta", "confirma", "explica", "opina", "investiga",
+        "what", "which", "who", "why", "how", "when", "where", "is", "are", "do", "does", "did", "read", "summarize", "explain", "translate", "tell",
+    ];
+    /// Anywhere in the sentence: "abre Outlook y dime cuántos correos tengo".
+    const TELL_ME: &[&str] = &[
+        "dime", "decirme", "digas", "cuentame", "contarme", "explicame", "explicarme", "leeme", "leerme", "resumeme", "resumirme", "resumen",
+        "traduceme", "avisame", "avisarme", "describeme", "recomiendame", "sugiereme", "respondeme", "contestame", "cuanto", "cuanta", "cuantos", "cuantas",
+    ];
+    let text = request(raw);
+    let known_order = VERBS.iter().any(|(verb, _)| after(&text, verb).is_some());
+    ASKS.iter().any(|w| after(&text, w).is_some()) || text.split(' ').any(|w| TELL_ME.contains(&w)) || (raw.contains('?') && !known_order)
+}
+
 /// Whole labels. "Ordenar" (sort), "Recargar" (reload), "Girar" (rotate) and "Cancelar" also move
 /// money in some countries, but nearly every app uses them for something harmless.
 const LABELS: &[&str] = &[
@@ -436,6 +536,40 @@ mod tests {
             ("Pon música chilena en YouTube", "play musica chilena on youtube"),
         ] {
             assert_eq!(command(es).as_deref(), Some(en), "{es}");
+        }
+    }
+
+    #[test]
+    fn things_to_point_out_are_named_without_the_question() {
+        let find = |said: &str| location(said).map(|s| (s.what, s.place.unwrap_or_default()));
+        for (said, what, place) in [
+            ("Oye, ¿cuál es el botón para abrir una nueva conversación en Claude?", "nueva conversacion", "Claude"),
+            ("¿Dónde está el botón de enviar?", "enviar", ""),
+            ("¿Dónde queda la configuración?", "configuracion", ""),
+            ("Muéstrame dónde está el archivo Presupuesto", "presupuesto", ""),
+            ("Muéstrame el botón de compartir", "compartir", ""),
+            ("Señálame el botón que dice Guardar", "guardar", ""),
+            ("¿Qué botón es para borrar la conversación?", "borrar la conversacion", ""),
+            ("¿Dónde veo las notificaciones en WhatsApp?", "notificaciones", "WhatsApp"),
+            ("¿Dónde hago clic para crear un grupo?", "grupo", ""),
+            ("¿Cuál es el botón de borrar la conversación?", "borrar la conversacion", ""),
+        ] {
+            assert_eq!(find(said), Some((what.into(), place.into())), "{said}");
+        }
+        for said in ["Abre Claude", "¿Qué opción me conviene?", "¿Cuál es la capital de Perú?", "Muéstrame los correos", "Muéstrame la pestaña de Gmail", "¿Qué es esto?", ""] {
+            assert_eq!(find(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn only_questions_want_an_answer() {
+        for said in ["¿Qué es esto?", "Qué dice este correo", "Abre Outlook y dime cuántos correos tengo", "Resume esta página", "Léeme el mensaje",
+            "¿Cuánto es 15 por 4?", "Oye, ¿por qué no funciona?", "¿Está abierto Chrome?", "Explícame este gráfico"] {
+            assert!(wants_an_answer(said), "{said}");
+        }
+        for said in ["Abre Chrome", "¿Puedes abrir Chrome?", "Cierra la ventana", "Pon música en Spotify", "Busca zapatillas en Mercado Libre",
+            "Marca los correos como leídos", "Escribe hola en el chat", "Baja un poco", "¿Me puedes cerrar esto?"] {
+            assert!(!wants_an_answer(said), "{said}");
         }
     }
 

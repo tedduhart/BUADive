@@ -214,6 +214,10 @@ pub const ON_SCREEN_ANSWERS: &str = r#"
 - QUIET: when you did what was asked and the user can see it on screen (opened or switched to an app, site, tab or file, clicked, typed, scrolled, played, paused, highlighted), put "quiet":true before the text: {"quiet":true,"done":"Opened GitHub"}, or in a batch {"tool":"done","args":{"quiet":true,"summary":"Opened GitHub"}}. The text is then kept in the history and not shown. Never use quiet for an answer or information the user asked for, for a result they cannot see (such as a file saved in the background or text copied), or when anything failed, is unconfirmed or differs from the request.
 - LENGTH: any other `done` text is written over the user's screen, so use as few words as possible. For a question: just the answer, usually under 20 words. Explain in at most two short sentences. Do not repeat the question, describe your steps, add background nobody asked for, offer more help or use markdown. Write more only when the user asks for detail, a list or steps, or when a short answer would mislead. Always say so if something failed or is unfinished."#;
 
+/// The user asked for drawings on the screen instead of descriptions.
+pub const POINTING: &str = r#"
+- SHOW IT: when the user asks where something is, which button does something or how to do something in an app, draw the answer: `annotate_screen {"id":"e18","type":"circle","arrow":true,"label":"Aquí está"}`. Use the control's id, or its `img_rect` from a screenshot when it has none. The label is in the user's language, at most 5 words. If they name an app that is not in front, `open_app` it first and look again. If the control is inside a closed menu or panel, point at what opens it and say so in the label. For several steps that are visible now, use `items`, each with its own id, "arrow":true and a numbered label: "1. Abre este menú". Never click what you point at. The drawing is the answer, so finish with "quiet":true and add text only for what a drawing cannot say."#;
+
 fn desktop_rules() -> &'static str {
     if cfg!(windows) {
         r#"

@@ -214,6 +214,10 @@ fn default_false() -> bool {
     false
 }
 
+fn default_reply_when_asked() -> bool {
+    crate::edition::PERSONAL
+}
+
 fn default_true() -> bool {
     true
 }
@@ -773,6 +777,9 @@ pub struct AppConfig {
     /// Write replies on a blank part of the screen instead of in the notch (macOS)
     #[serde(default)]
     pub answers_on_screen: bool,
+    /// Write a reply only when the user asked something or something went wrong.
+    #[serde(default = "default_reply_when_asked")]
+    pub reply_when_asked: bool,
     /// Closing the companion window hides it to the system tray and keeps the Dynamic Notch & hotkeys active
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
@@ -839,7 +846,8 @@ impl Default for AppConfig {
             bottom_notch: false,
             hide_notch: false,
             pointer_context: true,
-            answers_on_screen: false,
+            answers_on_screen: crate::edition::PERSONAL,
+            reply_when_asked: default_reply_when_asked(),
             close_to_tray: true,
             launch_at_startup: false,
             excluded_apps: default_excluded_apps(),
@@ -1011,6 +1019,8 @@ impl AppConfig {
                 }
                 cfg.replace_retired_gemini_models();
                 cfg.repair_legacy_voice_paths();
+                // Replies move to the screen together with the setting that makes them rare.
+                if crate::edition::PERSONAL && !raw.contains("\"reply_when_asked\"") { cfg.answers_on_screen = true; }
                 return cfg;
             }
         }
@@ -1353,6 +1363,7 @@ mod tests {
         assert!(fields.remove("floating_notch").is_some());
         assert!(fields.remove("hide_notch").is_some());
         assert!(fields.remove("answers_on_screen").is_some());
+        assert!(fields.remove("reply_when_asked").is_some());
         assert!(fields.remove("close_to_tray").is_some());
         assert!(fields.remove("launch_at_startup").is_some());
         let mut cfg: AppConfig = serde_json::from_value(old).unwrap();
@@ -1360,6 +1371,7 @@ mod tests {
         assert!(!cfg.bottom_notch);
         assert!(!cfg.hide_notch);
         assert!(!cfg.answers_on_screen);
+        assert_eq!(cfg.reply_when_asked, crate::edition::PERSONAL);
         assert!(cfg.close_to_tray);
         assert!(!cfg.launch_at_startup);
         assert_eq!(cfg.voice.idle_unload_secs, 300);

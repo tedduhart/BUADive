@@ -218,7 +218,7 @@ This fork adds a personal edition with its own name and icon, a Spanish interfac
 EDITION=personal ./scripts/package-mac.sh
 ```
 
-It is a separate app from BUA Dive and does not update itself. It keeps the same settings and speech models. **Mis accesos** in its settings lists the apps, sites and folders that open at once when you say “Abre …”, one per line as `Nombre, otro nombre | destino`. The list stays in the local configuration file. Installed apps work without adding them. Names are matched by sound, so “Ahora Finder” still opens Finder, and a name that is heard wrong opens at once after Claude has worked it out twice. **Olvidar** removes a learned name. Without `EDITION` the script builds BUA Dive.
+It is a separate app from BUA Dive and does not update itself. It keeps the same settings and speech models. **Mis accesos** in its settings lists the apps, sites and folders that open at once when you say “Abre …”, one per line as `Nombre, otro nombre | destino`. The list stays in the local configuration file. Installed apps work without adding them. Names are matched by sound, so “Ahora Finder” still opens Finder, and a name that is heard wrong opens at once after Claude has worked it out twice. **Olvidar** removes a learned name. “Abre ChatGPT” opens the app when it is installed, and “Abre ChatGPT web” its site. Ask “¿Cuál es el botón para…?” or “¿Dónde está…?” to have it circled on the screen with an arrow. Replies are only written after a question or a problem, unless you turn off **Responder solo si pregunto**. Without `EDITION` the script builds BUA Dive.
 
 It adds these to BUA Dive on a Mac:
 

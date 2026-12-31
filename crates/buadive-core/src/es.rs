@@ -163,6 +163,8 @@ const EXACT: &[(&str, &str)] = &[
     ("Show a rounded panel with a gap at the top of the screen.", "Un panel redondeado, separado del borde de arriba."),
     ("Hide notch", "Ocultar el notch"),
     ("Answers on screen", "Respuestas en pantalla"),
+    ("Reply only when asked", "Responder solo si pregunto"),
+    ("Write a reply only when you ask something or when something goes wrong. Every reply is kept in Activity.", "Escribe una respuesta solo cuando le preguntas algo o cuando algo falla. Todas quedan guardadas en Actividad."),
     ("Show replies on the display with your pointer instead of in the notch. Replies follow the pointer between displays. Skip confirmations of visible actions. Esc hides the reply.", "Escribe las respuestas en un espacio libre de la pantalla donde está tu puntero, en vez del notch. Esc las oculta."),
     ("Task execution", "Cómo trabaja"),
     ("Show agent cursor", "Mostrar su cursor"),

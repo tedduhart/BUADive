@@ -952,6 +952,42 @@ pub fn early_launch(input: &buadive_core::SteerEvent, apps: Option<&AppCatalog>)
 
 /// Location questions point to an existing control or text. Preserve filenames and punctuation.
 pub(crate) fn location_query(goal: &str) -> Option<String> {
+    english_location(goal).or_else(|| buadive_core::spanish::location(goal).map(|sought| sought.what))
+}
+
+/// The one control in the front window that a Spanish question names.
+fn point_out_in_spanish(goal: &str, snap: &UiSnapshot) -> Option<LocalLaunch> {
+    use buadive_core::spanish::{location, plain};
+    let sought = location(goal)?;
+    // "... en Claude" while another app is in front.
+    if let Some(place) = &sought.place
+        && !plain(&format!("{} {}", snap.window.process_name, snap.window.title)).contains(&plain(place)) {
+        return None;
+    }
+    let words = sought.what.split(' ').count();
+    let mut best = 0;
+    let mut hit: Option<&buadive_uia::UiNode> = None;
+    for node in &snap.nodes {
+        if node.rect.is_empty() || matches!(node.role.as_str(), "doc" | "window" | "pane") { continue; }
+        let name = plain(&node.name);
+        // A sentence in a chat may hold the word too.
+        let score = if name == sought.what { 2 }
+            else if sought.what.chars().count() >= 4 && name.split(' ').count() <= words + 2 && contains_phrase(&name, &sought.what) { 1 }
+            else { continue };
+        if score > best {
+            (best, hit) = (score, Some(node));
+        } else if score == best && hit.is_some_and(|n| n.rect != node.rect) {
+            hit = None;
+        }
+    }
+    Some(LocalLaunch {
+        tool: "annotate_screen",
+        args: json!({"id": hit?.id, "label": "Aquí está", "type": "circle", "arrow": true}),
+        has_trailing_clause: false,
+    })
+}
+
+fn english_location(goal: &str) -> Option<String> {
     let cmd = command(goal);
     let mut q = ["point where ", "point out where ", "show me where ", "show where ", "where exactly is ", "where is ",
         "where's ", "where’s ", "where can i find ", "where does it say ", "point out ",
@@ -981,7 +1017,7 @@ fn contains_phrase(text: &str, q: &str) -> bool {
 }
 
 pub(crate) fn point_out(goal: &str, snap: &UiSnapshot) -> Option<LocalLaunch> {
-    let q = location_query(goal)?;
+    let Some(q) = english_location(goal) else { return point_out_in_spanish(goal, snap) };
     let repo_stars = q == "stars" && snap.nodes.iter().any(|n| n.role == "doc"
         && n.value.as_deref().is_some_and(|v| v.starts_with("https://github.com/")));
     let mut best = 0;
@@ -1370,6 +1406,26 @@ pub fn playback(goal: &str, snap: &UiSnapshot) -> Option<(&'static str, Value)> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spanish_questions_point_at_the_button() {
+        let node = |id: &str, role: &str, name: &str, top| serde_json::from_value::<buadive_uia::UiNode>(json!({
+            "id": id, "role": role, "name": name, "actions": [], "rect": {"left": 12, "top": top, "right": 152, "bottom": top + 24}
+        })).unwrap();
+        let mut snap = UiSnapshot::default();
+        snap.window.process_name = "Claude".into();
+        snap.nodes = vec![node("e1", "btn", "Nueva conversación", 10), node("e2", "btn", "Configuración", 40),
+            node("e3", "text", "Ayer hablamos de la nueva conversación con el equipo", 70), node("e4", "btn", "Compartir", 100), node("e5", "btn", "Compartir", 130)];
+        for (goal, id) in [("Oye, ¿cuál es el botón para abrir una nueva conversación en Claude?", "e1"), ("¿Dónde está la configuración?", "e2")] {
+            let launch = point_out(goal, &snap).unwrap();
+            assert_eq!((launch.tool, launch.args["id"].as_str()), ("annotate_screen", Some(id)), "{goal}");
+            assert_eq!(launch.args["label"], "Aquí está");
+        }
+        // Two of them, another app, or something that is not there.
+        for goal in ["¿Dónde está el botón de compartir?", "¿Dónde está la configuración en WhatsApp?", "¿Dónde está el botón de enviar?", "Abre la configuración"] {
+            assert!(point_out(goal, &snap).is_none(), "{goal}");
+        }
+    }
+
     #[test]
     fn location_questions_highlight_one_visible_match_without_opening_it() {
         let make = |name: &str, top| serde_json::from_value::<buadive_uia::UiNode>(json!({
