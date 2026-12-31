@@ -108,7 +108,8 @@ fn plain(text: &str) -> String {
 }
 
 /// The recordings that give the most context: two commands and a sentence with one of the user's
-/// words, the first that the model wrote exactly. More of them didn't help.
+/// words. More of them didn't help. A command must be written exactly. In the sentence the word is
+/// what counts, and the rest may be a little off: "Hoy trabajé en un YouTube en la mañana".
 fn best_examples(takes: &[Take], texts: &[String], known: &Known) -> Vec<usize> {
     let exact = |i: &usize| plain(&takes[*i].phrase.say) == plain(&texts[*i]);
     let all = || (0..takes.len()).filter(exact);
@@ -118,7 +119,9 @@ fn best_examples(takes: &[Take], texts: &[String], known: &Known) -> Vec<usize> 
     // Best of all a word that failed somewhere else, such as a place that was not understood.
     let failed = |word: &str| takes.iter().zip(texts).any(|(t, text)| matches!(&t.phrase.goal, Goal::Open(name) if plain(name) == plain(word))
         && calibration::score(&t.phrase, text, known.mine, known.installed, known.words) == 0);
-    let words: Vec<(usize, bool)> = all().filter_map(|i| match &takes[i].phrase.goal { Goal::Word(w) => Some((i, failed(w))), _ => None }).collect();
+    let right = |i: &usize| calibration::score(&takes[*i].phrase, &texts[*i], known.mine, known.installed, known.words) == 100;
+    let words: Vec<(usize, bool)> = (0..takes.len()).filter(right)
+        .filter_map(|i| match &takes[i].phrase.goal { Goal::Word(w) => Some((i, failed(w))), _ => None }).collect();
     chosen.extend(words.iter().find(|w| w.1).or(words.first()).map(|w| w.0));
     if chosen.len() < 2 { Vec::new() } else { chosen }
 }
@@ -279,20 +282,23 @@ impl CompanionState {
                     let done = chosen.contains(&i) || buadive_core::shortcuts::spoken(&best_texts[i], known.mine, known.installed).is_some();
                     if done { best_texts[i].clone() } else { examples.after(text).unwrap_or_else(|| best_texts[i].clone()) }
                 }).collect();
-                Some((rate(best.model, &takes, &texts, best.ms + ms, &known), examples.says.clone()))
-            }).filter(|(row, _)| row.score > best.score);
+                Some((rate(best.model, &takes, &texts, best.ms + ms, &known), examples.says.clone(), texts))
+            }).filter(|(row, ..)| row.score > best.score);
             let mut words = voice.words.clone();
             let used: Vec<&[String]> = heard_by.iter().filter(|(r, _)| r.model == best.model || r.model == current).map(|(_, t)| t.as_slice()).collect();
             let learned = learn(&takes, &used, &known, &mut words, &file);
             let mine = heard::with(known.mine, &file);
             let after = Known { mine: &mine, installed: &installed, words: &words };
-            let missed = takes.iter().zip(best_texts)
+            // With the examples, if they help, because that is how it will listen.
+            let last_texts = with_examples.as_ref().map_or(best_texts, |(.., texts)| texts);
+            let missed = takes.iter().zip(last_texts)
                 .filter(|(t, text)| calibration::score(&t.phrase, text, after.mine, after.installed, after.words) < 100)
                 .map(|(t, text)| {
                     let offer = calibration::lesson(&t.phrase, text, after.mine, after.installed, after.words);
                     (format!("{} → “{text}”", t.phrase.say), offer)
                 }).collect();
-            let report = Report { rows: heard_by.iter().map(|(r, _)| r.clone()).collect(), learned, missed, cuts, with_examples };
+            let report = Report { rows: heard_by.iter().map(|(r, _)| r.clone()).collect(), learned, missed, cuts,
+                with_examples: with_examples.map(|(row, says, _)| (row, says)) };
             let evidence = Evidence { takes, heard: heard_by, cuts, examples };
             handle.update(move |s, _| {
                 s.calibrating = Calibrating::Done(report);
@@ -422,6 +428,7 @@ mod tests {
         let takes = [open("Finder", 50), open("Chrome", 20), open("Safari", 30), open("YouTube", 10), word("Marcela"), word("YouTube")];
         let mut texts: Vec<String> = takes.iter().map(|t| format!("{}.", t.phrase.say)).collect();
         texts[3] = "A ver qué tú.".into();
+        texts[5] = "Hoy trabajé en un YouTube en la mañana.".into();
         let known = Known { mine: &[], installed: &[], words: &[] };
         assert_eq!(best_examples(&takes, &texts, &known), [1, 2, 5]);
         assert!(best_examples(&takes[..1], &texts[..1], &known).is_empty());
